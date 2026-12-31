@@ -1,6 +1,9 @@
 //! ADR-0021 E4 gates for `durable fn` on the interpreter: crash at every step boundary gives the uninterrupted result, the
 //! mutation study (non-determinism injected into sample workflows is rejected by `wj check` or journaled), and the plumbing.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,7 +59,7 @@ fn snapshot(dir: &Path) -> BTreeMap<String, String> {
     fn walk(base: &Path, cur: &Path, out: &mut BTreeMap<String, String>) {
         for e in fs::read_dir(cur).unwrap().flatten() {
             let p = e.path();
-            let rel = p.strip_prefix(base).unwrap().display().to_string();
+            let rel = rel_key(p.strip_prefix(base).unwrap());
             if rel == "journal" || rel == "main.wj" {
                 continue;
             }
@@ -160,7 +163,14 @@ fn sample_workflows_survive_a_crash_at_every_step_boundary() {
 #[test]
 fn the_replay_corpus_survives_crashes_when_wrapped_in_a_durable_fn() {
     // nondeterministic by nature of the host (process id, password salts) or fed from standard input
-    let skip = ["process_pid", "crypto_password_hash", "stdin_read_line", "stdin_struct_read_line"];
+    let skip = [
+        "process_pid",
+        "crypto_password_hash",
+        "stdin_read_line",
+        "stdin_struct_read_line",
+        "stdin_bytes_and_lines",
+        "stdin_lines",
+    ];
     let mut failures = Vec::new();
     let (mut run, mut rejected, mut points) = (0, 0, 0);
     for prog in list("tests/effects/replay") {

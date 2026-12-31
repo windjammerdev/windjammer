@@ -72,6 +72,25 @@ fn impl_methods(src: &str) -> BTreeSet<String> {
     let mut ty: Option<String> = None;
     for l in body.lines() {
         if let Some(rest) = l.strip_prefix("impl ") {
+            // `impl Display for T` gives `T::to_string` through Rust's blanket `ToString`
+            let display_for = [
+                "std::fmt::Display for ",
+                "fmt::Display for ",
+                "Display for ",
+            ]
+            .iter()
+            .find_map(|p| rest.strip_prefix(p));
+            if let Some(target) = display_for {
+                let t: String = target
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if !t.is_empty() {
+                    out.insert(format!("{t}::to_string"));
+                }
+                ty = None;
+                continue;
+            }
             let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
             ty = (!name.is_empty() && !rest.contains(" for ")).then_some(name);
         } else if l.starts_with('}') {
@@ -378,7 +397,25 @@ fn the_scanners_see_what_they_are_meant_to_see() {
     // methods: a declared method of a runtime type that the runtime lacks is visible; trait impls are not inherent methods
     let wj = impl_methods("impl S {\n    pub fn a(self) {}\n    pub fn gone(self) {}\n}\n");
     let rt = impl_methods("impl S {\n    pub fn a(&self) {}\n        pub fn nested() {}\n}\nimpl Display for S {\n    pub fn fmt(&self) {}\n}\n");
-    assert_eq!(rt, ["S::a".to_string()].into_iter().collect());
+    assert_eq!(
+        rt,
+        ["S::a".to_string(), "S::to_string".to_string()]
+            .into_iter()
+            .collect()
+    );
+    // a `Display` impl (any spelling) provides `to_string`; a trait impl without it does not
+    let shown = impl_methods("impl std::fmt::Display for A {\n    fn fmt(&self) {}\n}\nimpl fmt::Display for B {\n}\nimpl PartialEq for C {\n    pub fn eq(&self) {}\n}\n");
+    assert_eq!(
+        shown,
+        ["A::to_string".to_string(), "B::to_string".to_string()]
+            .into_iter()
+            .collect()
+    );
+    let declared_c = impl_methods("impl C {\n    pub fn to_string(self) {}\n}\n");
+    assert_eq!(
+        declared_c.difference(&shown).cloned().collect::<Vec<_>>(),
+        vec!["C::to_string".to_string()]
+    );
     assert_eq!(wj.difference(&rt).cloned().collect::<Vec<_>>(), vec!["S::gone".to_string()]);
 }
 

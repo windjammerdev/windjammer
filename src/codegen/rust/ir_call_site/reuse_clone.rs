@@ -572,6 +572,12 @@ impl<'ast> CodeGenerator<'ast> {
         if !crate::codegen::rust::expression_helpers::is_reference_expression(arg_expr) {
             return arg_str;
         }
+        // A source `&mut place` is never turned into a copy of the place.
+        if super::call_site_coercion::is_user_mut_borrow(arg_expr)
+            && arg_str.trim_start().starts_with("&mut ")
+        {
+            return arg_str;
+        }
         let Some(sig) = sig else {
             return arg_str;
         };

@@ -11,7 +11,7 @@ use super::error::{ErrorKind, RuntimeError, Span};
 use crate::module_system::sources::SourceFile;
 use crate::parser::{Item, Program};
 use crate::resolve::{Collected, Def, DefId, DefKind, Found, ResolvedProgram};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A parsed program file placed in the module tree.
@@ -25,7 +25,7 @@ pub struct LoadedFile {
 /// Each is mounted as a top-level module and treated as its own crate for visibility.
 pub type ExternalCrates = Vec<(String, Vec<SourceFile>)>;
 
-fn semantic_at(msg: String, loc: Option<&crate::source_map::Location>) -> RuntimeError {
+pub(super) fn semantic_at(msg: String, loc: Option<&crate::source_map::Location>) -> RuntimeError {
     let mut e = RuntimeError::new(ErrorKind::Semantic, msg);
     e.span = loc.map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
     e
@@ -64,6 +64,37 @@ pub fn parse_files(files: &[SourceFile], share: Option<&super::parse_share::Pars
         }
     }
     Ok(loaded)
+}
+
+/// A name that one module re-exports from std (`pub use std::math::sqrt as root`) is that std item in every module that
+/// imports it. `packages` are the module paths the program and its dependencies start at.
+fn resolve_reexported_std_names(files: &mut [LoadedFile], packages: &[Vec<String>]) {
+    use crate::resolve::{with_std_names_resolved, ModuleFile, StdReexports};
+    let package_of = |module: &[String]| {
+        packages
+            .iter()
+            .find(|p| !p.is_empty() && module.starts_with(p))
+            .map_or(&[][..], |p| p.as_slice())
+    };
+    let resolved: Vec<_> = {
+        let views = files.iter().map(|f| ModuleFile {
+            package: package_of(&f.module_path),
+            module: &f.module_path,
+            program: f.program,
+        });
+        let reexports = StdReexports::of(views.clone());
+        if reexports.is_empty() {
+            return;
+        }
+        views
+            .map(|view| with_std_names_resolved(view, &reexports))
+            .collect()
+    };
+    for (file, resolved) in files.iter_mut().zip(resolved) {
+        if let Some(program) = resolved {
+            file.program = Box::leak(Box::new(program));
+        }
+    }
 }
 
 /// Per file: renames (`Name` -> `Name__in_<module path>`) for private structs whose name is also defined in
@@ -116,12 +147,36 @@ pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShar
     let found = script_modules::walk(entry, &start, script_modules::Reach::Roots, |s| {
         parse_files(std::slice::from_ref(s), share).map(|mut one| one.pop())
     })?;
-    Ok(found.into_iter().map(|(_, f)| f).collect())
+    // a `use crate::name` that names nothing, with no wj.toml to say where the crate root is, is refused here, not
+    // left to fail at the first use of what it names (`wj check` reports the same: `check::project`)
+    if let Some(missing) = script_modules::missing_crate_modules_in(entry, &start, &found).first() {
+        return Err(RuntimeError::new(ErrorKind::Semantic, format!("{} [WJ0006]\n  help: {}", missing.message(), missing.help())));
+    }
+    let mut files: Vec<LoadedFile> = found.into_iter().map(|(_, f)| f).collect();
+    // a script that reaches its package's crate runs in it: an impl in a module it never names still belongs to the type
+    let reached: Vec<SourceFile> = files
+        .iter()
+        .map(|f| SourceFile {
+            module_path: f.module_path.clone(),
+            file: f.file.clone(),
+        })
+        .collect();
+    let rest =
+        crate::module_system::sources::package_crate_modules(entry, &reached).map_err(|e| {
+            RuntimeError::new(
+                ErrorKind::Semantic,
+                format!("cannot read the package of {}: {}", entry.display(), e),
+            )
+        })?;
+    for s in &rest {
+        files.extend(parse_files(std::slice::from_ref(s), share)?);
+    }
+    Ok(files)
 }
 
 impl Interpreter {
     /// Load a program whose files are already known (project mode) and bind it through the resolver.
-    /// `rust_crates`: names of Rust-crate dependencies (calls into them are reported by the preflight).
+    /// `rust_crates`: names of Rust-crate dependencies (a call into one that the crate host does not serve is recorded at load and traps at the call).
     pub fn load_sources(
         &mut self,
         files: Vec<LoadedFile>,
@@ -156,7 +211,11 @@ impl Interpreter {
                 all.push(f);
             }
         }
-        *self.dep_crates = crate_paths.iter().filter_map(|p| p.first().cloned()).collect();
+        resolve_reexported_std_names(&mut all, &crate_paths);
+        *self.dep_crates = crate_paths
+            .iter()
+            .filter_map(|p| p.first().cloned())
+            .collect();
         let entry = &all[0];
         self.modules[0].file = entry.file.clone();
         self.modules[0].name = entry.file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -176,14 +235,48 @@ impl Interpreter {
         reg?;
         let inputs: Vec<crate::resolve::ParsedFile<'static>> = all
             .iter()
-            .map(|f| crate::resolve::ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program))
+            .map(|f| {
+                crate::resolve::ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program)
+            })
             .collect();
-        let dep_names: Vec<String> = crate_paths.iter().filter_map(|p| p.first().cloned()).collect();
+        let dep_names: Vec<String> = crate_paths
+            .iter()
+            .filter_map(|p| p.first().cloned())
+            .collect();
         self.root_crate = self.own_crate.clone();
-        let own = self.own_crate.clone().filter(|n| !dep_names.contains(n) && !all.iter().any(|f| f.module_path.first() == Some(n)));
+        let own = self.own_crate.clone().filter(|n| {
+            !dep_names.contains(n) && !all.iter().any(|f| f.module_path.first() == Some(n))
+        });
         self.own_crate = own.clone();
-        let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
-        let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
+        let script_root = all[0].module_path.is_empty()
+            && !crate::module_system::project::is_crate_root_entry(&all[0].file);
+        let resolve = || {
+            crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root)
+        };
+        // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
+        let resolved: std::sync::Arc<super::parse_share::Resolved> = match self.parse_share.clone()
+        {
+            Some(share) => {
+                let files = all
+                    .iter()
+                    .map(|f| {
+                        (
+                            f.module_path.clone(),
+                            f.file.clone(),
+                            std::ptr::from_ref(f.program) as usize,
+                        )
+                    })
+                    .collect();
+                let key = super::parse_share::ResolveKey {
+                    files,
+                    dep_names: dep_names.clone(),
+                    own: own.clone(),
+                    script_root,
+                };
+                share.resolved(key, resolve)
+            }
+            None => std::sync::Arc::new(super::parse_share::Resolved::new(resolve())),
+        };
         let module_ids = self.module_ids(&resolved.collected);
         // E0034 decided when the call runs: the receiver's type is the interpreter's to know (`wj check` reports the
         // calls whose receiver type the declarations fix, WJ0214)
@@ -194,13 +287,9 @@ impl Interpreter {
             });
             self.open_trait_calls.insert(o.key.0, keys.collect());
         }
-        // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
-        if let Some(bad) = crate::resolve::private_uses(&resolved).first() {
-            return Err(semantic_at(format!("{} (E0603)", bad.message(&resolved)), bad.location.as_ref()));
-        }
-        // ADR-0040: a module re-exports a name only through an explicit `pub use` (the check `wj check` runs, WJ0194)
-        if let Some(bad) = crate::resolve::implicit_reexports(&resolved).first() {
-            return Err(semantic_at(format!("{}: add `{}` to the module (WJ0194)", bad.message(&resolved), bad.line(&resolved)), bad.location.as_ref()));
+        // a private item used from outside (E0603), or a name its module does not re-export (WJ0194)
+        if let Some(refused) = resolved.refusal() {
+            return Err(refused);
         }
         self.bind_uses(&resolved, &module_ids)?;
         // impl blocks name their type and trait through the scope just bound (`use a::Show as S; impl S for P`)
@@ -225,7 +314,7 @@ impl Interpreter {
         packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root))?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
-        let mut deferred = std::mem::take(&mut self.unbridged_externs);
+        let mut deferred = std::mem::take(&mut self.unserved_calls);
         let c_sigs = super::host_bridge::extern_signatures(&progs).unwrap_or_default();
         let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
@@ -235,7 +324,7 @@ impl Interpreter {
         let surface = |krate: &str, name: &str| {
             use super::preflight::Surface;
             let root = first_file.as_deref().and_then(|f| f.parent()).and_then(crate::module_system::project::find_manifest_dir);
-            let crates = root.map(|r| crate::package::rust_surface::load(&r));
+            let crates = root.map(|r| crate::package::rust_surface::load(&r, crate::package::Entry::Test));
             match crates.as_ref().and_then(|c| c.surfaces.iter().find(|s| s.crate_name == krate)) {
                 None => Surface::NoSurface,
                 // an invalid surface (WJ0050) may be missing names it meant to declare: no verdict from it
@@ -246,9 +335,16 @@ impl Interpreter {
             }
         };
         let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &surface, &mut deferred);
-        self.unbridged_externs = deferred;
+        self.unserved_calls = deferred;
         checked?;
         self.finish_registration()
+    }
+
+    /// Test helper: the module at `path` (created on the way), as a loaded dependency module would be.
+    #[cfg(test)]
+    pub(crate) fn module_at_for_test(&mut self, path: &[&str]) -> usize {
+        let path: Vec<String> = path.iter().map(|s| s.to_string()).collect();
+        self.ensure_module_path(&path, Path::new("test.wj"))
     }
 
     /// Module index for a module path, creating directory/file modules on the way.
@@ -294,8 +390,17 @@ impl Interpreter {
         match d.kind {
             DefKind::Module => ids.get(&d.id).map(|&m| Import::Module(m)),
             DefKind::Variant { owner } => {
+                // by declaration: the enum the resolver found, keyed as it was registered in its own module
                 let e = c.defs.get(owner);
-                ids.get(&e.module).map(|&m| Import::Item(m, format!("{}::{}", e.name, d.name)))
+                let m = *ids.get(&e.module)?;
+                let key = self.declared_type_key(m, &e.name);
+                let idx = self
+                    .enums
+                    .get(&key)?
+                    .variants
+                    .iter()
+                    .position(|v| v.name == d.name)?;
+                Some(Import::Variant(key, idx))
             }
             _ => ids.get(&d.module).map(|&m| Import::Item(m, d.name.clone())),
         }
@@ -307,10 +412,9 @@ impl Interpreter {
         scopes.sort_by_key(|(d, _)| **d);
         for (mdef, scope) in scopes {
             let Some(&m) = ids.get(mdef) else { continue };
-            for u in &scope.uses {
+            for (index, u) in scope.uses.iter().enumerate() {
                 let segs = &u.segments;
-                let mut found: Vec<Found> = c.resolve_type_path(*mdef, segs);
-                found.extend(c.lookup_path_value(*mdef, segs));
+                let found: Vec<Found> = c.resolve_own_use(*mdef, index);
                 let defs: Vec<&Def> = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None }).collect();
                 match &u.binding {
                     crate::resolve::Binding::Named(local) => {
@@ -339,7 +443,7 @@ impl Interpreter {
                         if let Some(imp) = imp {
                             self.modules[m].imports.insert(local.clone(), imp);
                         } else if defs.is_empty() {
-                            return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
+                            return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
                         }
                     }
                     crate::resolve::Binding::Glob => {
@@ -360,43 +464,70 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `use target::*`: every name visible in `target` (items and its own imports); enum: its variants.
+    /// `use target::*`: every name visible in `target` (items and its `pub use`s, globs followed); enum: its variants.
     fn bind_glob(&mut self, c: &Collected<'static>, ids: &HashMap<DefId, usize>, target: &Def, into: usize, from: DefId) {
-        let mut names: Vec<String> = Vec::new();
-        if target.kind == DefKind::Enum {
-            for v in c.members.get(&target.id).into_iter().flatten() {
-                names.push(c.defs.get(*v).name.clone());
-            }
-        } else if let Some(scope) = c.modules.get(&target.id) {
-            names.extend(scope.items.keys().cloned());
-            for u in &scope.uses {
-                if let crate::resolve::Binding::Named(n) = &u.binding {
-                    if u.is_pub {
-                        names.push(n.clone());
-                    }
-                }
-            }
-        }
-        names.sort();
-        names.dedup();
+        let mut names = BTreeSet::new();
+        glob_names(c, target, &mut HashSet::new(), &mut names);
         for n in names {
             let segs = [n.clone()];
-            let mut found: Vec<DefId> = Vec::new();
-            for f in c.lookup(target.id, &segs[0], crate::resolve::Ns::Type).into_iter().chain(c.lookup(target.id, &segs[0], crate::resolve::Ns::Value)) {
-                if let Found::Def(d) = f {
-                    found.push(d);
-                }
-            }
-            if target.kind == DefKind::Enum {
-                found = c.members.get(&target.id).into_iter().flatten().copied().filter(|v| c.defs.get(*v).name == n).collect();
-            }
+            let found: Vec<DefId> = if target.kind == DefKind::Enum {
+                // an enum is no module scope: its members are its variants (a scope lookup in it has nothing to read)
+                c.members
+                    .get(&target.id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|v| c.defs.get(*v).name == n)
+                    .collect()
+            } else {
+                c.lookup(target.id, &segs[0], crate::resolve::Ns::Type)
+                    .into_iter()
+                    .chain(c.lookup(target.id, &segs[0], crate::resolve::Ns::Value))
+                    .filter_map(|f| match f {
+                        Found::Def(d) => Some(d),
+                        Found::External(_) => None,
+                    })
+                    .collect()
+            };
             let pick = found.iter().map(|d| c.defs.get(*d)).find(|d| c.is_visible_from(d, from) && !matches!(d.kind, DefKind::Impl));
             if let Some(d) = pick {
-                if let Some(imp) = self.import_for(c, ids, d) {
-                    self.modules[into].imports.entry(n).or_insert(imp);
+                match self.import_for(c, ids, d) {
+                    // modules that re-export each other hand a module its own item back: that name is already here
+                    Some(Import::Item(m, item)) if m == into && item == n => {}
+                    Some(imp) => {
+                        self.modules[into].imports.entry(n).or_insert(imp);
+                    }
+                    None => {}
                 }
             }
         }
     }
 }
 
+/// The names `use target::*` can bring in: an enum's variants; a module's items, its named `pub use`s and, through each
+/// `pub use other::*`, the names of `other`. `seen` ends a ring of modules that re-export each other.
+fn glob_names(c: &Collected<'static>, target: &Def, seen: &mut HashSet<DefId>, names: &mut BTreeSet<String>) {
+    if !seen.insert(target.id) {
+        return;
+    }
+    if target.kind == DefKind::Enum {
+        names.extend(c.members.get(&target.id).into_iter().flatten().map(|v| c.defs.get(*v).name.clone()));
+        return;
+    }
+    let Some(scope) = c.modules.get(&target.id) else { return };
+    names.extend(scope.items.keys().cloned());
+    for u in scope.uses.iter().filter(|u| u.is_pub) {
+        match &u.binding {
+            crate::resolve::Binding::Named(n) => {
+                names.insert(n.clone());
+            }
+            crate::resolve::Binding::Glob => {
+                for f in c.resolve_type_path(target.id, &u.segments) {
+                    if let Found::Def(d) = f {
+                        glob_names(c, c.defs.get(d), seen, names);
+                    }
+                }
+            }
+        }
+    }
+}

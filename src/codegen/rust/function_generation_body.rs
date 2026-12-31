@@ -3,6 +3,7 @@
 use crate::codegen::rust::codegen_helpers;
 use crate::parser::*;
 
+use super::std_item_names::module_brought_by;
 use super::CodeGenerator;
 
 impl<'ast> CodeGenerator<'ast> {
@@ -16,19 +17,24 @@ impl<'ast> CodeGenerator<'ast> {
             output.push_str(" -> ");
             if needs_lifetime {
                 output.push_str(&crate::codegen::rust::types::type_to_rust_with_lifetime(
-                    return_type,
+                    &return_type.map_names(&mut |n| self.spell_std_item(n)),
                 ));
             } else {
-                let rendered = self.type_to_rust(return_type);
-                // A returned `fn(A) -> B` is usually a capturing closure; a Rust fn pointer cannot be one.
-                match rendered.strip_prefix("fn(") {
-                    Some(rest)
-                        if matches!(return_type, Type::FunctionPointer { .. }) && !func.is_extern =>
-                    {
-                        output.push_str("impl Fn(");
-                        output.push_str(rest);
+                match return_type {
+                    // A returned `fn(A) -> B` is usually a capturing closure; a Rust fn pointer cannot be one.
+                    Type::FunctionPointer {
+                        params,
+                        return_type,
+                    } if !func.is_extern => {
+                        let closure = Type::ClosureTrait {
+                            kind: "Fn".to_string(),
+                            params: params.clone(),
+                            return_type: return_type.clone(),
+                            dynamic: false,
+                        };
+                        output.push_str(&self.type_to_rust(&closure));
                     }
-                    _ => output.push_str(&rendered),
+                    _ => output.push_str(&self.type_to_rust(return_type)),
                 }
             }
         }
@@ -44,7 +50,50 @@ impl<'ast> CodeGenerator<'ast> {
                 where_clause = codegen_helpers::merge_where_clauses(where_clause, inferred);
             }
         }
-        output.push_str(&codegen_helpers::format_where_clause(&where_clause));
+        // A parameter typed with a type parameter of the `impl` (`fn same(&self, y: T) { y == x }`) needs the bound the
+        // body uses, as a function's own type parameter does; the impl's own declared bounds are not repeated.
+        if !self.in_trait_impl && !self.current_impl_generic_type_params.is_empty() {
+            let impl_params: Vec<String> = self
+                .current_impl_generic_type_params
+                .iter()
+                .filter(|p| !func.type_params.iter().any(|own| &own.name == *p))
+                .cloned()
+                .collect();
+            let found = crate::inference::InferenceEngine::new()
+                .infer_function_bounds_with(func, &impl_params);
+            let on_impl = self.current_impl_declared_bounds.clone();
+            let declared_bounds = |p: &str| -> Vec<&String> {
+                on_impl
+                    .iter()
+                    .filter(|(n, _)| n == p)
+                    .flat_map(|(_, b)| b.iter())
+                    .collect()
+            };
+            let found = self.inferred_bounds_to_rust(&found, declared_bounds);
+            let mut extra: Vec<(String, Vec<String>)> = Vec::new();
+            for p in &impl_params {
+                let declared = declared_bounds(p);
+                let wanted: Vec<String> = found
+                    .get_bounds(p)
+                    .into_iter()
+                    .filter(|b| {
+                        !declared
+                            .iter()
+                            .any(|d| *d == b || crate::inference::bound_covers(d, b))
+                    })
+                    .collect();
+                if !wanted.is_empty() {
+                    for b in &wanted {
+                        self.note_trait_use(b);
+                    }
+                    extra.push((p.clone(), wanted));
+                }
+            }
+            if !extra.is_empty() {
+                where_clause = codegen_helpers::merge_where_clauses(where_clause, extra);
+            }
+        }
+        output.push_str(&self.where_clause_to_rust(&where_clause));
 
         output.push_str(" {\n");
         output.push_str(&self.idiom.function_scope_imports);
@@ -55,7 +104,12 @@ impl<'ast> CodeGenerator<'ast> {
     /// compiler could not prove every sink call inside the grant (computed paths, hosts, names).
     pub(in crate::codegen::rust) fn capability_install_statement(&self, func: &FunctionDecl<'ast>) -> Option<String> {
         let install = self.config.capability_install.as_ref()?;
-        (func.name == "main" && !self.is_module).then(|| format!("{}{};\n", self.indent(), install))
+        // A method or a function of an inline module may be called `main` too; the program does not start there.
+        let starts_the_program = !self.is_module
+            && self.current_module_path.is_empty()
+            && func.parent_type.is_none()
+            && self.idiom.entry_function.as_ref() == Some(&func.name);
+        starts_the_program.then(|| format!("{}{};\n", self.indent(), install))
     }
 
     /// Same, for a `main` that has wrapping decorators (`@timeout`, `@bench`, ...).
@@ -74,14 +128,12 @@ impl<'ast> CodeGenerator<'ast> {
         // Set flag to enable implicit return for last statement
         let old_in_function_body = self.in_function_body;
         self.in_function_body = true;
-        let import_scope = self.push_function_local_import_scope(&func.body);
         let mut body_code = self.generate_block(&func.body);
         // ADR-0021: install the program's capability grant before anything else in `main` runs (only present when
         // the compiler could not prove every sink call inside the grant)
         if let Some(stmt) = self.capability_install_statement(func) {
             body_code = format!("{stmt}{body_code}");
         }
-        self.pop_function_local_import_scope(import_scope);
         self.in_function_body = old_in_function_body;
         if func.decorators.iter().any(|d| d.is(DecoratorKind::Durable)) {
             body_code = self.wrap_durable_body(func, body_code); // ADR-0021 E4b
@@ -100,21 +152,28 @@ impl<'ast> CodeGenerator<'ast> {
         output.push('}');
     }
 
-    /// File-scope `use std::strings` is recorded before any body runs. A
-    /// function-local import is only in scope for that body, so call sites
+    /// File-scope `use std::strings` is recorded before any body runs. An import
+    /// inside a block is only in scope for that block, so call sites
     /// (`strings.len`) see the module and emit `strings::len`.
-    fn push_function_local_import_scope(
+    pub(in crate::codegen::rust) fn enter_block_imports(
         &mut self,
         body: &[&Statement<'ast>],
-    ) -> FunctionLocalImportScope {
+    ) -> BlockImports {
+        self.std_item_names.enter_block(body);
         let mut added_modules = Vec::new();
         let mut added_alias_keys = Vec::new();
         let mut added_roots = Vec::new();
+        let mut outer_functions = Vec::new();
+        let outer_names = self.enter_body_names(body);
         for stmt in body {
             let Statement::Use { path, alias, .. } = stmt else {
                 continue;
             };
             if let Some(alias_name) = alias {
+                let outer = self
+                    .import_fn_alias_map
+                    .insert(alias_name.clone(), path.join("::"));
+                outer_functions.push((alias_name.clone(), outer));
                 if !self.module_alias_map.contains_key(alias_name) {
                     if let Some(last) = path.last() {
                         self.module_alias_map
@@ -124,14 +183,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
             if path.first().is_some_and(|p| p == "std") {
-                if path.len() >= 2 {
-                    let module = &path[1];
-                    if module
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_lowercase())
-                        && self.runtime_std_module_imports.insert(module.clone())
-                    {
+                if let Some(module) = module_brought_by(path, alias.as_deref()) {
+                    if self.runtime_std_module_imports.insert(module.clone()) {
                         added_modules.push(module.clone());
                     }
                 }
@@ -143,14 +196,17 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
         }
-        FunctionLocalImportScope {
+        BlockImports {
             added_modules,
             added_alias_keys,
             added_roots,
+            outer_functions,
+            outer_names,
         }
     }
 
-    fn pop_function_local_import_scope(&mut self, scope: FunctionLocalImportScope) {
+    pub(in crate::codegen::rust) fn leave_block_imports(&mut self, scope: BlockImports) {
+        self.std_item_names.leave_block();
         for name in scope.added_modules {
             self.runtime_std_module_imports.remove(&name);
         }
@@ -160,11 +216,22 @@ impl<'ast> CodeGenerator<'ast> {
         for name in scope.added_roots {
             self.imported_path_roots.remove(&name);
         }
+        for (name, outer) in scope.outer_functions.into_iter().rev() {
+            match outer {
+                Some(function) => self.import_fn_alias_map.insert(name, function),
+                None => self.import_fn_alias_map.remove(&name),
+            };
+        }
+        self.leave_body_names(scope.outer_names);
     }
 }
 
-struct FunctionLocalImportScope {
+/// What the imports of a block added to the generator, to take back at its end.
+pub(in crate::codegen::rust) struct BlockImports {
     added_modules: Vec<String>,
     added_alias_keys: Vec<String>,
     added_roots: Vec<String>,
+    /// The functions the body's renaming imports hide, by the new name.
+    outer_functions: Vec<(String, Option<String>)>,
+    outer_names: super::own_names::BodyOwnNames,
 }

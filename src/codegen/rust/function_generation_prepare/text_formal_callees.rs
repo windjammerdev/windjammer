@@ -217,10 +217,7 @@ impl<'ast> CodeGenerator<'ast> {
             return false;
         }
         sig.param_types.get(pidx).is_some_and(|ty| {
-            matches!(ty, Type::Reference(inner) if {
-                matches!(&**inner, Type::String)
-                    || matches!(&**inner, Type::Custom(n) if n == "string" || n == "String")
-            })
+            matches!(ty, Type::Reference(inner) if crate::ir::formal_predicates::type_is_owned_string(inner))
         }) && matches!(
             sig.param_ownership.get(pidx),
             Some(crate::analyzer::OwnershipMode::Borrowed)

@@ -175,6 +175,241 @@ fn check_follows_a_direct_import() {
     let (ok, out) = p.check();
     assert!(!ok && out.contains("error[WJ0013]"), "{out}");
 }
+/// An opaque crate type with an associated function, `&mut self` / `&self` methods (ADR-0031). `wj check` only
+/// reads the surface, so the crate need not provide these items.
+const TYPED_SURFACE: &str = "\
+@pure
+pub fn levenshtein(a: string, b: string) -> usize
+
+pub struct Counter {}
+
+impl Counter {
+    pub fn new(start: i64) -> Counter
+    pub fn bump(&mut self, by: i64) -> i64
+    pub fn label(&self) -> string
+}
+";
+
+fn typed_check(main: &str) -> (bool, String) {
+    Project::new("", main, Some(TYPED_SURFACE)).check()
+}
+
+#[test]
+fn check_accepts_declared_methods_of_a_crate_type() {
+    let main = "use strsim\nuse strsim::Counter\n\nstruct Local {\n    n: int,\n}\n\nimpl Local {\n    fn bump(self) -> int {\n        self.n\n    }\n}\n\nfn total(c: Counter) -> i64 {\n    c.bump(2)\n}\n\nfn main() {\n    let mut c = strsim::Counter::new(1)\n    let mut d = Counter::new(5)\n    println(\"${c.bump(1)} ${total(d)} ${d.label()}\")\n    let l = Local { n: 3 }\n    println(\"${l.bump()}\")\n}\n";
+    let (ok, out) = typed_check(main);
+    assert!(ok, "{out}");
+    assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
+}
+
+#[test]
+fn check_rejects_an_undeclared_associated_function_by_path() {
+    let (ok, out) =
+        typed_check("use strsim\n\nfn main() {\n    let c = strsim::Counter::create(1)\n}\n");
+    assert!(!ok, "{out}");
+    assert!(out.contains("error[WJ0050]") && out.contains("`strsim::Counter::create` is not declared in the signature surface of Rust crate `strsim`"), "{out}");
+    assert!(out.contains("main.wj:4"), "location expected: {out}");
+}
+
+#[test]
+fn check_rejects_wrong_argument_count_through_an_imported_type() {
+    let (ok, out) =
+        typed_check("use strsim::Counter\n\nfn main() {\n    let c = Counter::new(1, 2)\n}\n");
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("error[WJ0013]")
+            && out.contains("`strsim::Counter::new` takes 1 argument but 2 were supplied"),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_rejects_an_undeclared_method_on_a_crate_value() {
+    let (ok, out) = typed_check("use strsim\n\nfn main() {\n    let mut c = strsim::Counter::new(1)\n    println(\"${c.bumpp(1)}\")\n}\n");
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("error[WJ0050]") && out.contains("`strsim::Counter::bumpp` is not declared"),
+        "{out}"
+    );
+    assert!(
+        out.contains("`strsim::Counter::bump`"),
+        "suggestion expected: {out}"
+    );
+}
+
+#[test]
+fn check_checks_method_arguments_on_a_crate_parameter() {
+    let main = "use strsim::Counter\n\nfn f(c: Counter) -> i64 {\n    c.bump(\"two\")\n}\n\nfn g(c: Counter) -> string {\n    c.label(1)\n}\n\nfn main() {\n}\n";
+    let (ok, out) = typed_check(main);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("error[WJ0003]") && out.contains("strsim::Counter::bump"),
+        "{out}"
+    );
+    assert!(
+        out.contains("error[WJ0013]")
+            && out.contains("`strsim::Counter::label` takes 0 arguments but 1 was supplied"),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_rejects_an_associated_function_called_on_a_value() {
+    let (ok, out) = typed_check(
+        "use strsim\n\nfn main() {\n    let c = strsim::Counter::new(1)\n    let d = c.new(2)\n}\n",
+    );
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("error[WJ0050]")
+            && out.contains("`strsim::Counter::new` has no `self` receiver"),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_resolves_a_receiver_to_its_innermost_binding() {
+    // the inner `let c` (a local struct) hides the crate value in its block
+    let main = "use strsim\n\nstruct Other {\n    n: int,\n}\n\nimpl Other {\n    fn zap(self) -> int {\n        self.n\n    }\n}\n\nfn main() {\n    let c = strsim::Counter::new(1)\n    if true {\n        let c = Other { n: 1 }\n        println(\"${c.zap()}\")\n    }\n}\n";
+    let (ok, out) = typed_check(main);
+    assert!(!out.contains("WJ0050"), "{out}");
+    assert!(ok, "{out}");
+}
+
+/// A local struct whose method a crate type does not have: a receiver bound to it must not be checked as the crate
+/// type a binding of the same name has elsewhere.
+const OTHER: &str = "struct Other {\n    n: int,\n}\n\nimpl Other {\n    fn zap(self) -> int {\n        self.n\n    }\n}\n\nfn main() {\n}\n";
+
+fn accepted(main: &str) {
+    let (ok, out) = typed_check(main);
+    assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn check_binds_a_variant_payload_in_its_arm() {
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter, o: Option<Other>) -> int {{\n    match o {{\n        Some(c) => c.zap(),\n        None => 0,\n    }}\n}}\n"));
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter, o: Option<Other>) -> int {{\n    if let Some(c) = o {{\n        return c.zap()\n    }}\n    0\n}}\n"));
+}
+
+#[test]
+fn check_binds_closure_parameters_by_name() {
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter) -> int {{\n    let g = |c: Other| c.zap()\n    g(Other {{ n: 1 }})\n}}\n"));
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter) -> int {{\n    let g = |(k, c)| c.zap()\n    g((1, Other {{ n: 1 }}))\n}}\n"));
+}
+
+#[test]
+fn check_binds_destructured_parameters() {
+    accepted(&format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter) -> i64 {{\n    c.bump(1)\n}}\n\nfn g((k, c): (int, Other)) -> int {{\n    c.zap()\n}}\n"));
+}
+
+/// A binding ends with its scope, and a typed closure parameter is itself a crate value: both are still checked.
+#[test]
+fn check_still_checks_the_outer_binding_and_typed_closure_parameters() {
+    let main = format!("use strsim::Counter\n\n{OTHER}\nfn f(c: Counter, o: Option<Other>) -> i64 {{\n    let n = match o {{\n        Some(c) => c.zap(),\n        None => 0,\n    }}\n    c.bumpp(1)\n}}\n\nfn g() -> i64 {{\n    let h = |d: Counter| d.labell()\n    0\n}}\n");
+    let (ok, out) = typed_check(&main);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("`strsim::Counter::bumpp` is not declared"),
+        "{out}"
+    );
+    assert!(
+        out.contains("`strsim::Counter::labell` is not declared"),
+        "{out}"
+    );
+    assert!(!out.contains("zap"), "{out}");
+}
+
+/// A second crate with a type of the same name (`Counter`) and different methods.
+const SHLEX_SURFACE: &str = "pub struct Counter {}\n\nimpl Counter {\n    pub fn new() -> Counter\n    pub fn reset(&mut self)\n}\n";
+
+fn two_crate_check(main: &str) -> (bool, String) {
+    let p = Project::new("shlex = \"1\"\n", main, Some(TYPED_SURFACE));
+    std::fs::write(p.root.join("rust/shlex.wji"), SHLEX_SURFACE).unwrap();
+    p.check()
+}
+
+#[test]
+fn check_prefers_an_explicit_import_to_a_glob_in_either_order() {
+    let body = "\nfn f(c: Counter) {\n    c.reset()\n}\n\nfn main() {\n    let c = Counter::new()\n    f(c)\n}\n";
+    for uses in [
+        "use shlex::Counter\nuse strsim::*\n",
+        "use strsim::*\nuse shlex::Counter\n",
+    ] {
+        let (ok, out) = two_crate_check(&format!("{uses}{body}"));
+        assert!(
+            !out.contains("WJ0050") && !out.contains("WJ0013"),
+            "{uses}: {out}"
+        );
+        assert!(ok, "{uses}: {out}");
+    }
+    // and the explicit import is the one checked
+    let (ok, out) = two_crate_check(
+        "use strsim::*\nuse shlex::Counter\n\nfn main() {\n    let c = Counter::new(1)\n}\n",
+    );
+    assert!(
+        !ok && out.contains("`shlex::Counter::new` takes 0 arguments but 1 was supplied"),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_lets_a_local_item_hide_a_glob() {
+    accepted("use strsim::*\n\nstruct Counter {\n    n: int,\n}\n\nimpl Counter {\n    fn new() -> Counter {\n        Counter { n: 0 }\n    }\n\n    fn zap(self) -> int {\n        self.n\n    }\n}\n\nfn f(c: Counter) -> int {\n    c.zap()\n}\n\nfn levenshtein(a: string) -> int {\n    0\n}\n\nfn main() {\n    let c = Counter::new()\n    let d = levenshtein(\"a\")\n}\n");
+}
+
+#[test]
+fn check_gives_each_inline_mod_its_own_imports() {
+    let (ok, out) = two_crate_check("use strsim::Counter\n\nmod inner {\n    use shlex::Counter\n\n    pub fn f(c: Counter) {\n        c.reset()\n    }\n\n    pub fn g() {\n        let c = Counter::new()\n    }\n}\n\nfn main() {\n    let c = Counter::new(1)\n}\n");
+    assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn check_lets_a_generic_parameter_hide_an_imported_type() {
+    accepted("use strsim::Counter\n\ntrait Zap {\n    fn zap(&self) -> int\n}\n\nfn f<Counter: Zap>(c: Counter) -> int {\n    c.zap()\n}\n\nfn main() {\n}\n");
+}
+
+/// `c.reset()` is declared only by `shlex::Counter`, so a glob `strsim::Counter` winning would be a false WJ0050.
+const RESET_BODY: &str = "\nfn f(c: Counter) {\n    c.reset()\n}\n\nfn main() {\n    let c = Counter::new()\n    f(c)\n}\n";
+
+#[test]
+fn check_lets_a_braced_import_hide_a_glob() {
+    let (ok, out) = two_crate_check(&format!(
+        "use strsim::*\nuse shlex::{{Counter}}\n{RESET_BODY}"
+    ));
+    assert!(!out.contains("WJ0050") && !out.contains("WJ0013"), "{out}");
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn check_lets_an_import_from_a_local_module_hide_a_glob() {
+    let model = "mod model {\n    pub struct Counter {\n        n: int,\n    }\n\n    impl Counter {\n        pub fn new() -> Counter {\n            Counter { n: 0 }\n        }\n\n        pub fn reset(self) -> int {\n            self.n\n        }\n    }\n}\n\n";
+    for import in ["use crate::model::Counter", "use model::Counter"] {
+        let (ok, out) = two_crate_check(&format!("use strsim::*\n{import}\n\n{model}fn f(c: Counter) -> int {{\n    c.reset()\n}}\n\nfn main() {{\n    let c = Counter::new()\n    f(c)\n}}\n"));
+        assert!(
+            !out.contains("WJ0050") && !out.contains("WJ0013"),
+            "{import}: {out}"
+        );
+        assert!(ok, "{import}: {out}");
+    }
+}
+
+const FAKE_SURFACE: &str = "pub struct Fake {}\n\nimpl Fake {\n    pub fn new() -> Fake\n    pub fn real(&self) -> i64\n}\n";
+
+/// A program file importing a dev-dependency type: the `use` is the one WJ0224; calls through it are not checked.
+#[test]
+fn check_reports_a_dev_dependency_type_once_and_not_its_calls() {
+    let p = Project::new(
+        "\n[dev-dependencies]\nprobe_testing = \"1\"\n",
+        "use probe_testing::Fake\n\nfn main() {\n    let f = Fake::new()\n    f.bogus()\n}\n",
+        Some(TYPED_SURFACE),
+    );
+    std::fs::write(p.root.join("rust/probe_testing.wji"), FAKE_SURFACE).unwrap();
+    let (ok, out) = p.check();
+    assert!(!ok, "{out}");
+    assert_eq!(out.matches("error[WJ0224]").count(), 1, "{out}");
+    assert!(!out.contains("WJ0050"), "{out}");
+}
 
 #[test]
 fn check_rejects_a_surface_function_with_a_body() {
@@ -317,7 +552,7 @@ fn interpreter_keeps_the_crate_report_for_a_surfaced_function_reached_through_a_
 
 #[test]
 fn interpreter_names_a_crate_call_it_cannot_carry_and_exits_2() {
-    // a surface type the crate host cannot carry keeps the preflight report, naming the call
+    // a surface type the crate host cannot carry: the call fails (exit 2) and names itself
     let surface = "pub fn levenshtein(a: string, b: string) -> usize\npub fn tally(m: HashMap<string, int>) -> usize\n";
     let main = "use strsim\nuse std::collections::HashMap\n\nfn main() {\n    let m: HashMap<string, int> = HashMap::new()\n    println(\"${strsim::tally(m)}\")\n}\n";
     let p = Project::new("", main, Some(surface));
@@ -325,6 +560,41 @@ fn interpreter_names_a_crate_call_it_cannot_carry_and_exits_2() {
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     let t = text(&o);
     assert!(t.contains("not interpreted yet: call into Rust crate dependency `strsim` (`strsim::tally`) [deps.rust_crate]"), "{t}");
+}
+
+const UNSERVED: &str = "@pure\npub fn levenshtein(a: string, b: string) -> usize\npub fn tally(m: HashMap<string, int>) -> usize\n";
+
+/// `tally` is a crate function the host cannot carry; only `wide` calls it.
+fn unserved_in_one_function(main_body: &str) -> Project {
+    let main = format!(
+        "use strsim\nuse std::collections::HashMap\n\nfn wide() -> usize {{\n    let m: HashMap<string, int> = HashMap::new()\n    strsim::tally(m)\n}}\n\nfn main() {{\n{main_body}\n}}\n"
+    );
+    Project::new("", &main, Some(UNSERVED))
+}
+
+#[test]
+fn a_crate_call_nothing_serves_fails_only_when_it_runs() {
+    let p = unserved_in_one_function("    println(\"before\")\n    if strsim::levenshtein(\"ab\", \"ac\") > 1 {\n        println(\"${wide()}\")\n    }\n    println(\"after\")");
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "before\nafter\n", "{}", text(&o));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("warning[deps.rust_crate]: `strsim::tally`"), "the load warns about the call: {err}");
+
+    let p = unserved_in_one_function("    println(\"before\")\n    println(\"${wide()}\")");
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "before\n", "{}", text(&o));
+    assert!(text(&o).contains("call into Rust crate dependency `strsim` (`strsim::tally`) [deps.rust_crate]"), "{}", text(&o));
+}
+
+#[test]
+fn a_crate_call_nothing_serves_fails_only_the_test_that_makes_it() {
+    let p = unserved_in_one_function("}\n\n@test\nfn plain() {\n    assert_eq(1 + 1, 2)\n}\n\n@test\nfn calls_it() {\n    assert_eq(wide(), 0)");
+    let o = p.wj(&["test", "--interpret"]);
+    let t = text(&o);
+    assert!(t.contains("::plain ... ok") && t.contains("::calls_it ... FAILED"), "{t}");
+    assert!(t.contains("(`strsim::tally`) [deps.rust_crate]"), "{t}");
 }
 
 // ---- wj eject ----
@@ -492,4 +762,16 @@ fn a_real_wj_build_output_passes_wj0050_but_still_needs_an_ffi_grant() {
     w("app/wj.toml", &manifest("\n[capabilities]\nffi = [\"gen\"]\n"));
     let (ok, out) = check_in(&app);
     assert!(ok && !out.contains("WJ0050"), "{out}");
+}
+
+#[test]
+fn a_std_call_sharing_a_crate_dependencys_name_still_runs() {
+    // the package depends on the Rust `regex` crate (surface: `escape`, never called) and calls Windjammer's own
+    // `std::regex`; the trap follows the load's classification, so the std call is not mistaken for a crate call
+    let main = "use std::regex\n\nfn main() {\n    match regex::compile(\"a+\") {\n        Ok(_) => println(\"std regex ran\"),\n        Err(e) => println(\"error ${e}\"),\n    }\n}\n";
+    let p = Project::new("regex = \"1\"\n", main, Some(SURFACE));
+    std::fs::write(p.root.join("rust/regex.wji"), "pub fn escape(s: string) -> string\n").unwrap();
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("std regex ran"), "{}", text(&o));
 }

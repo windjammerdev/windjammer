@@ -7,7 +7,7 @@
 
 use super::error::{ErrorKind, RuntimeError, Span};
 use super::project::LoadedFile;
-use crate::resolve::{DefKind, Reason, Res, ResolvedProgram};
+use crate::resolve::{DefId, DefKind, Reason, Res, ResolvedProgram};
 
 /// Prefix of every preflight message; the runner keys the compiled fallback on [`is_preflight`].
 pub const TAG: &str = "not interpreted yet";
@@ -43,14 +43,63 @@ pub enum Surface {
     NoSurface,
 }
 
+/// A call the load found no one to run. An interpreted run goes on, warns with these up front, and traps at the call if it
+/// executes; the default `wj run` takes the compiled path instead, before any effect.
+pub(crate) struct Unserved {
+    /// The extern's name, or the crate call's path (`strsim::levenshtein`).
+    pub name: String,
+    pub what: UnservedKind,
+    /// What the call raises, with the span of the first call site.
+    pub error: RuntimeError,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnservedKind {
+    Extern,
+    CrateCall,
+}
+
+/// The one refusal for a call into a Rust crate dependency that the crate host does not serve: recorded at load, raised at the
+/// call (`Interpreter::call_builtin_fn`), like [`unserved_extern`].
+pub(crate) fn unserved_crate_call(path: &str, span: Option<Span>) -> RuntimeError {
+    let head = path.split("::").next().unwrap_or(path);
+    let mut e = RuntimeError::new(ErrorKind::Unsupported, format!("{TAG}: call into Rust crate dependency `{head}` (`{path}`) [deps.rust_crate]"));
+    e.span = span;
+    e
+}
+
+/// Record an `extern fn` nothing serves, once per extern, at the first place the program uses it.
+fn note_unserved(
+    resolved: &ResolvedProgram<'static>,
+    def: DefId,
+    loc: Option<&crate::source_map::Location>,
+    bridged: &dyn Fn(&str) -> bool,
+    deferred: &mut Vec<Unserved>,
+) {
+    let name = &resolved.collected.defs.get(def).name;
+    if bridged(name) {
+        return;
+    }
+    let (file, line, col) = loc
+        .map(|l| (l.file.clone(), l.line, l.column))
+        .unwrap_or_default();
+    let span = Span {
+        file: file.to_string_lossy().to_string(),
+        line,
+        column: col,
+    };
+    note(deferred, name, UnservedKind::Extern, unserved_extern(name, Some(span)));
+}
+
 /// First registry-unsupported feature used by the program, if any.
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
 /// `surface`: what the declared `.wji` surface of a crate says of a name (`crate`, `name`).
-/// `deferred`: an unserved `extern fn` is recorded there (once per extern, at its first call site) instead of refusing the
-/// program. It feeds only the up-front warning (`runner::warn_unbridged_externs`): the trap is decided at the call itself
-/// (`call.rs`), by the same predicate (`Interpreter::extern_served`), so every route to the call reaches it.
-pub fn check(
+/// `deferred`: an `extern fn` or a Rust crate function nothing serves is recorded there (once per name, at its first call site)
+/// instead of refusing the program: one panel that draws with a crate must not stop every test of its package. It feeds only the
+/// up-front warning (`Interpreter::unserved_call_warnings`): the trap is decided at the call itself (`call.rs`), from the load's own record, by the same
+/// predicates (`Interpreter::extern_served`, `Interpreter::crate_call_unserved`), so every route to the call reaches it.
+pub(crate) fn check(
     _files: &[LoadedFile],
     resolved: &ResolvedProgram<'static>,
     rust_crates: &[String],
@@ -58,7 +107,7 @@ pub fn check(
     bridged: &dyn Fn(&str) -> bool,
     std_fn: &dyn Fn(&str) -> bool,
     surface: &dyn Fn(&str, &str) -> Surface,
-    deferred: &mut Vec<(String, RuntimeError)>,
+    deferred: &mut Vec<Unserved>,
 ) -> Result<(), RuntimeError> {
     for call in &resolved.calls {
         let loc = call.location.as_ref();
@@ -66,16 +115,13 @@ pub fn check(
             let (file, line, col) = loc.map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
             err(id, what, &file, line, col)
         };
+        let span = || {
+            let (file, line, column) = loc.map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
+            Span { file: file.to_string_lossy().to_string(), line, column }
+        };
         match &call.res {
             Res::Def(d) if resolved.collected.defs.get(*d).kind == DefKind::ExternFn => {
-                let name = &resolved.collected.defs.get(*d).name;
-                if !bridged(name) {
-                    if !deferred.iter().any(|(n, _)| n == name) {
-                        let (file, line, col) = loc.map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
-                        let span = Span { file: file.to_string_lossy().to_string(), line, column: col };
-                        deferred.push((name.clone(), unserved_extern(name, Some(span))));
-                    }
-                }
+                note_unserved(resolved, *d, loc, bridged, deferred)
             }
             Res::Unresolved(Reason::External(path)) => {
                 // `use std::http::*` makes every bare name look external; intrinsics (`println`...) are not std members
@@ -108,10 +154,8 @@ pub fn check(
                             return Err(at("resolve.unresolved_name", what));
                         }
                     }
-                    return Err(at(
-                        "deps.rust_crate",
-                        format!("call into Rust crate dependency `{}` (`{}`)", head, called),
-                    ));
+                    note(deferred, &called, UnservedKind::CrateCall, unserved_crate_call(&called, Some(span())));
+                    continue;
                 }
                 // `std::module::function(..)` (module segment lowercase; type paths like `HashMap::new` are not
                 // module functions) that the interpreter's std registry does not provide
@@ -132,6 +176,14 @@ pub fn check(
             _ => {}
         }
     }
+    // An `extern fn` named as a value (`let g = host_only; apply(g, 1)`) is used as surely as one called: the resolver
+    // records it (`fn_refs`) the way it records a call, and it is judged by the same rule, so a program that only passes
+    // the extern along still gets the compiled path.
+    for r in &resolved.fn_refs {
+        if resolved.collected.defs.get(r.def).kind == DefKind::ExternFn {
+            note_unserved(resolved, r.def, r.location.as_ref(), bridged, deferred);
+        }
+    }
     Ok(())
 }
 
@@ -146,4 +198,10 @@ fn only_through_glob(resolved: &ResolvedProgram<'static>, call: &crate::resolve:
     }
     let module = path.strip_suffix(name)?.strip_suffix("::")?;
     scope.uses.iter().find(|u| u.binding == Binding::Glob && u.segments.join("::") == module).map(|u| (name.to_string(), u.segments.join("::")))
+}
+
+fn note(deferred: &mut Vec<Unserved>, name: &str, what: UnservedKind, error: RuntimeError) {
+    if !deferred.iter().any(|u| u.what == what && u.name == name) {
+        deferred.push(Unserved { name: name.to_string(), what, error });
+    }
 }

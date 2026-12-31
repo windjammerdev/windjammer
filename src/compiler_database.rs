@@ -124,7 +124,7 @@ pub fn parse_tokens<'db>(
 
     // Parse and handle errors
     let program = match parser.parse() {
-        Ok(prog) => prog,
+        Ok(prog) => crate::module_system::std_names::resolved(prog),
         Err(e) => {
             crate::neprintln!("Parse error: {}", e);
             // Return empty program on error for now
