@@ -17,11 +17,17 @@
 //! (`IrFunction::literal_widths`, analyzer and IR pipeline in-process, no codegen), computed once per module
 //! and only when the module evaluates its first unsuffixed integer literal; `int` stays the interpreter's
 //! open literal width (`IntTy::Lit`).
+//!
+//! Stored widths (NUM-USIZE-TO-INT, ADR-0028): a `usize` value handed to a std method that stores it as an element of
+//! another integer type (`out.push(i)` on a `Vec<int>`, `i` a counter bounded by `len()`) is converted there by the
+//! generated Rust (`out.push(i as i64)`). The interpreter converts it at the same argument, by the same published fact
+//! (`IrFunction::usize_conversions`), so the vector holds elements of its declared type.
 
 use super::engine::{FuncDef, Interpreter};
 use super::int::IntTy;
-use crate::source_map::Location;
 use crate::ir::explain::emitted::{parse_emitted, EmittedMode};
+use crate::ir::numeric_facts::{conversion_key, ConversionKey};
+use crate::source_map::Location;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -120,7 +126,7 @@ pub(crate) fn content_key(file: &str, source: &str, renames: &HashMap<String, St
         h.update((b.len() as u64).to_le_bytes());
         h.update(b);
     };
-    part(b"wj-literal-widths 1");
+    part(b"wj-literal-widths 2");
     part(file.as_bytes());
     part(source.as_bytes());
     let mut r: Vec<(&String, &String)> = renames.iter().collect();
@@ -161,6 +167,12 @@ pub(super) fn encode_widths(widths: Option<&LiteralWidths>) -> String {
     f.sort();
     let mut out: String = v.iter().map(|((l, c), t)| format!("{l}:{c}:{}\n", t.name())).collect();
     out.extend(f.iter().map(|(l, c)| format!("{l}:{c}:f32\n")));
+    let mut s: Vec<(&ConversionKey, &IntTy)> = w.stores.iter().collect();
+    s.sort_by_key(|(k, _)| **k);
+    out.extend(
+        s.iter()
+            .map(|((l, c, kind, (sl, sc)), t)| format!("{l}:{c}:{}:{kind}:{sl}:{sc}\n", t.name())),
+    );
     out
 }
 
@@ -171,8 +183,16 @@ fn decode_widths(text: &str) -> Option<Option<LiteralWidths>> {
     let mut out = LiteralWidths::new();
     for line in text.lines() {
         let mut it = line.split(':');
-        let (l, c, t): (usize, usize, &str) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?);
-        if t == "f32" {
+        let (l, c, t): (usize, usize, &str) = (
+            it.next()?.parse().ok()?,
+            it.next()?.parse().ok()?,
+            it.next()?,
+        );
+        if let Some(kind) = it.next() {
+            let (sl, sc) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+            out.stores
+                .insert((l, c, kind.parse().ok()?, (sl, sc)), IntTy::from_name(t)?);
+        } else if t == "f32" {
             out.f32s.insert((l, c));
         } else {
             out.ints.insert((l, c), IntTy::from_name(t)?);
@@ -218,6 +238,8 @@ pub(crate) struct LiteralWidths {
     /// Unsuffixed float literals the solver types `f32` (the generated Rust prints `0.1_f32`: rustc rounds the
     /// literal, and an operation on two of them is an f32 operation). Everything else stays an open float literal.
     pub(crate) f32s: HashSet<(usize, usize)>,
+    /// `usize` arguments a std method stores as an element of another integer width: that width.
+    pub(crate) stores: HashMap<ConversionKey, IntTy>,
 }
 
 impl LiteralWidths {
@@ -225,7 +247,7 @@ impl LiteralWidths {
         Self::default()
     }
     pub(crate) fn is_empty(&self) -> bool {
-        self.ints.is_empty() && self.f32s.is_empty()
+        self.ints.is_empty() && self.f32s.is_empty() && self.stores.is_empty()
     }
 }
 
@@ -255,6 +277,28 @@ fn int_width(b: &crate::ir::safety_type::BaseType) -> Option<IntTy> {
         B::Isize => IntTy::Isize,
         _ => return None, // `int` (i64) stays the open literal width; floats are not integer literals
     })
+}
+
+/// The width of an element a converted `usize` is stored as (`None`: the value stays a `usize`).
+fn stored_width(b: &crate::ir::safety_type::BaseType) -> Option<IntTy> {
+    match b {
+        crate::ir::safety_type::BaseType::I64 => Some(IntTy::I64),
+        crate::ir::safety_type::BaseType::Usize => None,
+        b => int_width(b),
+    }
+}
+
+/// `v as t` of an integer (any other value as it is): the conversion of a stored width.
+pub(crate) fn convert_stored(
+    v: crate::interpreter::value::Value,
+    t: IntTy,
+) -> crate::interpreter::value::Value {
+    match v {
+        crate::interpreter::value::Value::Int(i, _) => {
+            crate::interpreter::value::Value::Int(t.wrap(i), t)
+        }
+        v => v,
+    }
 }
 
 /// The solver's literal widths for `program` (`None`: the analysis failed). The analyzer and the IR pipeline the
@@ -287,6 +331,12 @@ fn solve_literal_widths(
                 out.ints.insert(*k, t);
             } else if matches!(b, crate::ir::safety_type::BaseType::F32) {
                 out.f32s.insert(*k);
+            }
+        }
+        for (k, b) in &f.usize_conversions {
+            // (a conversion TO `usize` is an index: the interpreter indexes with any integer)
+            if let Some(t) = stored_width(b) {
+                out.stores.insert(*k, t);
             }
         }
     }
@@ -448,6 +498,37 @@ impl Interpreter {
         let l = loc?;
         let module = self.modules.iter().position(|m| m.file == l.file)?;
         self.literal_width(module, loc)
+    }
+
+    /// The width the compiled program converts the std method argument `e` to where it is stored (module docs).
+    pub(crate) fn stored_width(
+        &mut self,
+        module: usize,
+        e: &crate::parser::Expression<'_>,
+    ) -> Option<IntTy> {
+        if !self.literal_widths_on || matches!(e, crate::parser::Expression::Literal { .. }) {
+            return None;
+        }
+        // asked for every method argument: no clone of the table
+        if matches!(self.lit_widths.get(module), Some(LitWidths::Unknown) | None) {
+            self.compute_literal_widths(module);
+        }
+        match self.lit_widths.get(module) {
+            Some(LitWidths::Known(m)) if !m.stores.is_empty() => {
+                m.stores.get(&conversion_key(e)?).copied()
+            }
+            _ => None,
+        }
+    }
+
+    /// `stored_width` for an argument known only by its location (machine-code lowering).
+    pub(crate) fn stored_width_at(&mut self, e: &crate::parser::Expression<'_>) -> Option<IntTy> {
+        let key = conversion_key(e)?;
+        let l = e.location();
+        let l = l.as_ref()?;
+        let module = self.modules.iter().position(|m| m.file == l.file)?;
+        debug_assert_eq!((key.0, key.1), (l.line, l.column));
+        self.stored_width(module, e)
     }
 
     fn compute_literal_widths(&mut self, module: usize) -> LitWidths {

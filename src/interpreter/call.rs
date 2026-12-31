@@ -437,7 +437,16 @@ impl Interpreter {
                     self.retag_local_arg(a, c.params.get(i - offset + skip).map(|p| &p.type_));
                 }
             }
-            out.push(self.eval_raw_for_arg(a)?);
+            let v = self.eval_raw_for_arg(a)?;
+            out.push(
+                match receiver_separate
+                    .then(|| self.stored_width(self.scope.module, a))
+                    .flatten()
+                {
+                    Some(t) => super::compiled_facts::convert_stored(v, t),
+                    None => v,
+                },
+            );
         }
         Ok(out)
     }

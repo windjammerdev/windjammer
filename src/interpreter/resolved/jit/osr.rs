@@ -45,6 +45,7 @@ pub(crate) struct Unit {
 struct Spare {
     buf: Vec<i64>,
     tbls: [Vec<i64>; super::rows::ROWS],
+    grids: super::grid::Grids,
     /// `Ctx::cells`, empty (no slot is kept alive between runs): only its capacity is reused.
     cells: Vec<(i64, Option<crate::interpreter::value::Slot>)>,
 }
@@ -329,6 +330,9 @@ fn unit_for(it: &mut Interpreter, b: usize, site: &OsrSite, counter: Option<IntT
                         it.fast.inlinepure += 1;
                         debug(it, site, "inlines a pure helper call (WJ_JIT_INLINE_PURE)");
                     }
+                    if u.plan.widened {
+                        it.fast.litwidth += 1;
+                    }
                     if u.plan.widebind {
                         it.fast.widebind += 1;
                     }
@@ -437,6 +441,11 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     }
     let mut ctx = Ctx::new(it as *mut Interpreter, b, &unit.plan, reg);
     ctx.row_tbls = tbls;
+    if !unit.plan.grids.is_empty() {
+        if let Ok(mut s) = unit.spare.try_borrow_mut() {
+            ctx.grids.tbls = std::mem::take(&mut s.grids.tbls);
+        }
+    }
     // a function unit entered once per call regrew this list from empty every time
     if let Ok(mut s) = unit.spare.try_borrow_mut() {
         ctx.cells = std::mem::take(&mut s.cells);
@@ -449,6 +458,13 @@ fn execute(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, unit: &Uni
     // (docs/design/interp-soundness/pushlen.md, protocol 2)
     ctx.flush_push();
     let raised = ctx.raised.take();
+    it.fast.gridrow += ctx.grids.filled;
+    it.fast.gridview += ctx.grid_hits as u64;
+    if !unit.plan.grids.is_empty() {
+        if let Ok(mut s) = unit.spare.try_borrow_mut() {
+            s.grids.tbls = std::mem::take(&mut ctx.grids.tbls);
+        }
+    }
     if rows {
         if let Ok(mut s) = unit.spare.try_borrow_mut() {
             s.tbls = std::mem::take(&mut ctx.row_tbls);
