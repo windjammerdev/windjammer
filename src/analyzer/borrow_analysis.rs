@@ -126,12 +126,7 @@ impl<'ast> Analyzer<'ast> {
         ) {
             return false;
         }
-        // Bare `get_signature("as_float")` misses `Val::as_float` and can hit a
-        // different type. Only an unambiguous unqualified key may decide.
-        if registry.has_method_name_collision(method) {
-            return false;
-        }
-        registry.get_signature(method).is_some_and(owned_self)
+        registry.only_method_named(method).is_some_and(owned_self)
     }
 
     pub(crate) fn expr_calls_consuming_method(
@@ -155,16 +150,7 @@ impl<'ast> Analyzer<'ast> {
                     return true;
                 }
                 // Check if param is passed as an owned argument to the method
-                if let Some(sig) =
-                    super::stdlib_method_traits::lookup_method_signature(method, None, registry)
-                        .or_else(|| {
-                            if registry.has_method_name_collision(method) {
-                                None
-                            } else {
-                                registry.get_signature(method)
-                            }
-                        })
-                {
+                if let Some(sig) = self.callee_of_method_call(object, method, registry) {
                     let param_offset = if sig.has_self_receiver { 1 } else { 0 };
                     for (i, (_, arg)) in arguments.iter().enumerate() {
                         if matches!(arg, Expression::Identifier { name, .. } if name == param_name)

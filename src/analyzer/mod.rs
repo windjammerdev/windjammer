@@ -58,6 +58,9 @@ pub(crate) mod written_params;
 pub use library_types::LibraryTypes;
 pub use signature_registry::{install_layer_store, shared_entry, FunctionSignature, LayerStore, SignatureRegistry};
 
+mod callee_links;
+pub use callee_links::LOCAL_CALLEE;
+
 pub use cache_locality::{
     cache_locality_json_report, AccessPatternKind, AoSoACandidate, CacheLocalityAnalysis,
 };
@@ -124,6 +127,8 @@ pub struct AnalyzedFunction<'ast> {
     pub generic_types: GenericTypes,
     /// The file's `use` imports: bare name -> the path it names (`parser::use_imports`, C3 identity).
     pub imported_paths: Arc<HashMap<String, String>>,
+    /// The `type` aliases the file's `use` items bind (glob imports included): bare name -> `type_aliases` key.
+    pub alias_imports: Arc<HashMap<String, String>>,
     /// The paths the file imports everything from (`parser::use_imports::glob_imported_paths`).
     pub glob_paths: Arc<Vec<String>>,
     /// The functions the file declares and the modules it imports by `*`.
@@ -405,6 +410,8 @@ pub struct Analyzer<'ast> {
     generic_types: GenericTypes,
     /// The analyzed file's `use` imports (bare name -> path).
     imported_paths: Arc<HashMap<String, String>>,
+    /// The `type` aliases the analyzed file's `use` items bind: bare name -> `type_aliases` key.
+    alias_imports: Arc<HashMap<String, String>>,
     /// The paths the analyzed file imports everything from.
     glob_paths: Arc<Vec<String>>,
     /// The analyzed file's functions and `*` imports.
@@ -419,6 +426,8 @@ pub struct Analyzer<'ast> {
     /// When true, global ownership already converged (library Step 3) — skip
     /// per-file multi-pass ownership loop in analyze_program_with_global_arc.
     pub ownership_preconverged: bool,
+    /// What the analyzed file's declarations say of its calls (`callee_links.rs`).
+    call_facts: Arc<crate::resolve::CallFacts>,
     /// True while analyzing one of std's own declaration sources (`std/db.wj`): its formals are contracts
     /// with the runtime they lower to, so an unread `Vec` formal there stays owned (OWN-VEC-UNUSED).
     /// Set by the module compiler from the file's provenance (it lies under the std directory), never by name.
@@ -458,11 +467,13 @@ impl<'ast> Analyzer<'ast> {
             type_aliases: Arc::new(HashMap::new()),
             generic_types: Arc::default(),
             imported_paths: Arc::new(HashMap::new()),
+            alias_imports: Arc::new(HashMap::new()),
             glob_paths: Arc::default(),
             file_scope: Arc::default(),
             struct_defining_module_paths: Arc::new(HashMap::new()),
             convergence_only: false,
             ownership_preconverged: false,
+            call_facts: Arc::default(),
             std_stub_source: false,
             top_level_functions: None,
             recursion_depths: RecursionDepths::default(),

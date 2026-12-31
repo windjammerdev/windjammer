@@ -1022,6 +1022,7 @@ impl<'ast> CodeGenerator<'ast> {
                         || self.param_type_is_asref_runtime_receiver(name)
                         || crate::codegen::rust::stdlib_method_traits::is_runtime_std_module(name)
             ),
+            _ if self.calls_local_value(function) => false,
             Expression::Identifier { name, .. } => {
                 crate::codegen::rust::stdlib_method_traits::callee_path_is_runtime_std(name)
                     || name.contains("::")

@@ -3,7 +3,7 @@
 //! legacy width deciders, which print a literal beside it as `i32`; these are the types that keep it from getting there.
 
 use super::numeric::{contains_unfixed, numeric_base_of, strip_refs};
-use super::structure::{expand_aliases, substitute_params};
+use super::type_alias::substitute_params;
 use super::*;
 use crate::ir::constraints::Part;
 use crate::parser::ast::core::EnumPatternBinding;
@@ -78,11 +78,6 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             self.operand_vars.push((key, value));
         }
         value
-    }
-
-    /// The solver's view of a written type, with the file's `type` aliases replaced by what they name.
-    pub(super) fn base_of(&self, ty: &Type) -> BaseType {
-        parser_type_to_base_type(&expand_aliases(ty, &self.analyzed.type_aliases))
     }
 
     /// The type parameters struct or enum `name` declares (`["T"]` for `struct Holder<T>`); none for any other type.
@@ -301,7 +296,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// `|x: int| ..`: the parameter has the type written on it. A type that is more than a name is not read here.
     pub(super) fn type_closure_parameter(&mut self, v: ConstraintVar, written: &str) {
-        let ty = expand_aliases(&named_type(written), &self.analyzed.type_aliases);
+        let ty = self.expand_declared_aliases(&named_type(written));
         if self.declare_number(v, Some(&ty)) {
             self.var_static_types.insert(v, ty);
         } else {
@@ -320,7 +315,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     self.declare_number(arg, Some(ty));
                 }
                 if let Some(ty) = return_type.filter(|ty| !self.declare_number(result, Some(ty))) {
-                    self.cs.add_because(Constraint::TypeIs(result, self.base_of(&ty)), tagged("TY-CALL-RESULT"));
+                    self.cs.add_because(Constraint::TypeIs(result, self.declared_base(&ty)), tagged("TY-CALL-RESULT"));
                 }
                 return true;
             }

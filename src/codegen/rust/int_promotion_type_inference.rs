@@ -1097,7 +1097,7 @@ impl<'ast> CodeGenerator<'ast> {
         arg_count: usize,
     ) -> Option<Type> {
         let name = match function {
-            Expression::Identifier { name, .. } => name.clone(),
+            Expression::Identifier { name, .. } => self.link_name(function, name).to_string(),
             Expression::FieldAccess { object, field, .. } => {
                 if let Expression::Identifier { name, .. } = object {
                     format!("{name}::{field}")

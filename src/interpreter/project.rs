@@ -296,6 +296,16 @@ impl Interpreter {
         for (m, block) in impls {
             self.register_impl(m, block);
         }
+        for (receiver, ty) in resolved.calls.iter().filter_map(|c| c.receiver.as_ref()) {
+            let Some(crate::resolve::ReceiverTy::Def(ty)) = ty else {
+                continue;
+            };
+            let d = resolved.collected.defs.get(*ty);
+            if let Some(&m) = module_ids.get(&d.module) {
+                self.receiver_types
+                    .insert(receiver.0, self.declared_type_key(m, &d.name));
+            }
+        }
         // methods a package adds to another package's type: the rule `wj check` applies (WJ0223, WJ0015), at load
         self.note_extension_imports(&resolved, &module_ids);
         if let Some(x) = resolved.extension_calls.first() {
