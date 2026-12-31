@@ -37,10 +37,15 @@ impl<'ast> CodeGenerator<'ast> {
                 let mut output = format!("{}mod {} {{\n", if *is_public { "pub " } else { "" }, name);
 
                 self.indent_level += 1;
+                let outer_names = self.std_item_names.enter_module(items);
+                let inner = [self.idiom.traits.module(), std::slice::from_ref(name)].concat();
+                let outer_module = self.idiom.traits.enter_module(inner);
                 for nested_item in items {
                     output.push_str(&self.indent());
                     output.push_str(&self.generate_inline_module_item(nested_item, analyzed));
                 }
+                self.idiom.traits.enter_module(outer_module);
+                self.std_item_names = outer_names;
                 self.indent_level -= 1;
 
                 output.push_str(&self.indent());
@@ -68,8 +73,17 @@ impl<'ast> CodeGenerator<'ast> {
                 out
             }
             // `pub use` inside an inline module: the re-export of `mod render { pub use super::mesh::generate }`.
-            // Plain `use` lines inside inline modules are still derived, never emitted.
-            Item::Use { path, alias, is_pub: true, .. } => self.generate_use(path, alias.as_deref(), true),
+            Item::Use {
+                path,
+                alias,
+                is_pub: true,
+                ..
+            } => self.generate_use(path, alias.as_deref(), true),
+            // The imports of std hold inside the module they stand in only when it has them too. Other plain `use` lines
+            // inside inline modules are still derived, never emitted.
+            Item::Use { path, alias, .. } if path.first().is_some_and(|root| root == "std") => {
+                self.generate_use(path, alias.as_deref(), false)
+            }
             _ => String::new(), // Ignore other items for now
         }
     }

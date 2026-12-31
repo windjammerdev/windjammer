@@ -17,11 +17,11 @@
    "dir": "max",
    "green": 0.0,
    "amber": 40.0,
-   "source": "file .config/known-test-failures.txt",
+   "source": "file .config/known-test-failures.d",
    "state": "ok",
    "value": 49.0,
    "status": "RED",
-   "note": ".config/known-test-failures.txt"
+   "note": ".config/known-test-failures.d"
   },
   {
    "id": "drift_ledger",
@@ -115,11 +115,11 @@
    "dir": "max",
    "green": 0.0,
    "amber": 0.0,
-   "source": "file docs/heuristic-allowlist.toml",
+   "source": "file docs/heuristic-allowlist.d",
    "state": "ok",
    "value": 646.0,
    "status": "RED",
-   "note": "docs/heuristic-allowlist.toml"
+   "note": "docs/heuristic-allowlist.d"
   },
   {
    "id": "heuristic_published_gap",

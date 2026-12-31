@@ -54,7 +54,7 @@ Both scans use the same rules (`tests/common/heuristic_scan.rs`): a name literal
 
 To repeat them:
 
-* compiler: `cargo test --release --test all heuristic_surface_test` holds `docs/heuristic-allowlist.toml`, whose rows sum
+* compiler: `cargo test --release --test all heuristic_surface_test` holds `docs/heuristic-allowlist.d`, whose rows sum
   to 646. `wj run --interpret scripts/results/interp_results.wj heuristics --parity` counts the same directories with
   the Windjammer port of the scan and prints `parity OK`;
 * interpreter: `wj run --interpret scripts/results/interp_results.wj heuristics` writes `results/interp-heuristics.json`
@@ -374,7 +374,7 @@ section 7. An unknown word is refused with a message that lists the known ones, 
 | 6 | the gate at zero (section 7, second part) | |
 
 `min` is worth fixing before step 3 if a small repair is wanted: the rule can ask whether the program declares the
-function, as its neighbours do. It is a stopgap that S5 deletes.
+function, as its neighbors do. It is a stopgap that S5 deletes.
 
 For the interpreter's first slice, S1 removes the most sites in one pull request (120 of 559) and needs no new
 mechanism.
@@ -389,7 +389,7 @@ fail it. The rest of `src/` gets one ceiling per file for all forms together (1,
 that a comparison cannot move there. The published total goes up on that day although no guess was added, so the burn-down
 keeps the old and the new total side by side.
 
-**Last pull request: zero is the only number accepted.** The count sections leave `docs/heuristic-allowlist.toml`. Two
+**Last pull request: zero is the only number accepted.** The count sections leave `docs/heuristic-allowlist.d`. Two
 tables stay, both short and reviewed by hand:
 
 * `[conventions]`: a name the language itself defines (`Ok`, `Err`, `main`), the document that defines it and the one file
@@ -399,7 +399,7 @@ tables stay, both short and reviewed by hand:
 
 ## 8. What every pull request shows
 
-1. The rows it lowers in `docs/heuristic-allowlist.toml` and the total in the burn-down, in the same commit. No other row rises.
+1. The rows it lowers in `docs/heuristic-allowlist.d` and the total in the burn-down, in the same commit. No other row rises.
 2. **The gate can fail:** one deleted comparison put back makes the count fail and name the file.
 3. **The declaration decides:** a changed declaration (a removed row, a flipped receiver) makes a behavior test fail.
 4. **The same name in a program:** a program that declares the name this work stops guessing prints the same in both

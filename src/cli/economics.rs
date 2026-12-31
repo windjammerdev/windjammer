@@ -129,3 +129,37 @@ pub fn execute(file: &Path, dims: &[String], twin: Option<&Path>, json: bool) ->
     row("ceremony", wj.ceremony, rs.map(|r| r.ceremony));
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_are_counted_to_the_last_character() {
+        assert_eq!(token_count("let x_1 = 10"), 4);
+        assert_eq!(token_count("f(\"a \\\" b\", c)"), 6);
+        // the text may end inside a string
+        assert_eq!(token_count("\"never closed"), 1);
+    }
+
+    #[test]
+    fn every_kind_of_ceremony_counts_once() {
+        assert_eq!(ceremony("&a && b"), 1);
+        let kinds = [
+            "&x",
+            "'a",
+            "'_",
+            "x.clone()",
+            "x.to_string()",
+            "x.to_owned()",
+            "x.unwrap()",
+            "x.as_str()",
+            "x.iter()",
+            "x as u8",
+        ];
+        for kind in kinds {
+            assert_eq!(ceremony(kind), 1, "{kind}");
+        }
+        assert_eq!(ceremony(&kinds.join("; ")), kinds.len());
+    }
+}

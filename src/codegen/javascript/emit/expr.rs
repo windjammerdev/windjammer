@@ -222,7 +222,13 @@ impl<'m> Js<'m> {
             return Ok(format!("{}.{}({a})", ident(owner), self.method_name(name)));
         }
         let a: Vec<String> = args.iter().map(|e| self.expr(e)).collect::<PResult<_>>()?;
-        self.builtin_static(owner, name, &a, args, ty)
+        self.builtin_static(
+            crate::type_classification::std_type_name(owner),
+            name,
+            &a,
+            args,
+            ty,
+        )
     }
 
     pub fn method_name(&self, name: &str) -> String {

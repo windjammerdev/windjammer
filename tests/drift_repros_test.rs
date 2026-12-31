@@ -11,7 +11,7 @@
 ))]
 //! Drift findings as compiler tests (docs/drift/pilot4-findings.md, docs/drift/findings.md): each program in
 //! `tests/drift_corpus/repros/` named below runs correctly in the interpreter, so the Rust the compiler generates
-//! for it must type-check. Every test here fails today (they are listed in `.config/known-test-failures.txt`);
+//! for it must type-check. Every test here fails today (they are listed in `.config/known-test-failures.d`);
 //! fixing the compiler makes one pass, and the drift gate's ledger line for the same program then goes stale.
 
 use std::path::Path;

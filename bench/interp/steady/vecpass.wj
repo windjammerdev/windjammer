@@ -17,7 +17,8 @@ fn kernel(size: int, seed: int) -> int {
     let mut v: Vec<float> = Vec::new()
     let mut k = 0
     while k < 100000 {
-        v.push(((k + seed) % 1000) as float)
+        let x = (k + seed) % 1000
+        v.push(x as float)
         k += 1
     }
     let stride = seed % 1000 + 1
