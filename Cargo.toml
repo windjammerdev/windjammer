@@ -852,6 +852,12 @@ name = "library_dependency_glob"
 path = "tests/library_dependency_glob_test.rs"
 required-features = ["cli"]
 
+# Every tracked text file resolves to eol=lf (Windows CRLF checkouts broke byte-exact asserts):
+#   cargo test --test gitattributes_fixture_eol
+[[test]]
+name = "gitattributes_fixture_eol"
+path = "tests/gitattributes_fixture_eol_test.rs"
+
 # `wj test --interpret` uses the manifest directory as the working directory: cargo test --test interp_test_cwd_semantics
 [[test]]
 name = "interp_test_cwd_semantics"
