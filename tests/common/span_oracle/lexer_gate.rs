@@ -167,3 +167,30 @@ fn oracle_rejects_a_wrongly_decoded_unicode_escape() {
     }
     assert!(!check_stream(src, &t).is_empty(), "a mis-decoded \\u{{..}} escape must be reported");
 }
+
+#[test]
+fn oracle_rejects_an_unknown_escape_read_as_text() {
+    // mutation: the token an unknown escape used to give, the escaped characters without their backslash
+    for (escape, text) in [
+        ("\\xFF", "xFF"),
+        ("\\q", "q"),
+        ("\\u{zz}", "u{zz}"),
+        ("\\u{110000}", "u{110000}"),
+    ] {
+        let src = format!("let w = \"{escape}\"\n");
+        let mut t = lexed(&src);
+        assert!(
+            check_stream(&src, &t).is_empty(),
+            "`{escape}` is an invalid token"
+        );
+        for tok in t.iter_mut() {
+            if matches!(tok.token, windjammer::lexer::Token::Invalid(_)) {
+                tok.token = windjammer::lexer::Token::StringLiteral(text.to_string());
+            }
+        }
+        assert!(
+            !check_stream(&src, &t).is_empty(),
+            "`{escape}` read as `{text}` must be reported"
+        );
+    }
+}

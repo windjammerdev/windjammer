@@ -1,0 +1,1 @@
+metadata::tests::stale_sidecar_registers_no_signatures

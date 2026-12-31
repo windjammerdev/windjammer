@@ -2,8 +2,11 @@
 //! optional planted construct, and helpers to run the reducer through the installed binary.
 #![allow(dead_code)]
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// The planted construct: a distinctive literal inside a small function chain.
 pub const PLANT: &str = "7919";
@@ -70,8 +73,12 @@ pub fn wj() -> PathBuf {
     PathBuf::from(std::env::var("CARGO_BIN_EXE_wj").unwrap_or_else(|_| env!("CARGO_BIN_EXE_wj").to_string()))
 }
 
+/// Longest one `wj reduce` run of these tests may take. A reducer that has gone quadratic fails the
+/// test at this point instead of holding the suite until the CI job is killed.
+pub const REDUCE_TIMEOUT: Duration = Duration::from_secs(900);
+
 pub fn reduce(input: &Path, out: &Path, extra: &[&str]) -> Output {
-    Command::new(wj())
+    let mut child = Command::new(wj())
         .arg("reduce")
         .arg(input)
         .arg("-o")
@@ -79,8 +86,48 @@ pub fn reduce(input: &Path, out: &Path, extra: &[&str]) -> Output {
         .args(extra)
         // cargo artifacts of `rustc-error` oracles stay in the test's own scratch space
         .env("WJ_CARGO_TARGET_ROOT", out.with_file_name("cargo-cache"))
-        .output()
-        .expect("run wj reduce")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run wj reduce");
+    // drain both pipes while waiting, so a chatty reducer cannot block on a full pipe
+    let drain = |mut r: Box<dyn Read + Send>| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = r.read_to_end(&mut buf);
+            let _ = tx.send(buf);
+        });
+        rx
+    };
+    let stdout = drain(Box::new(child.stdout.take().expect("piped stdout")));
+    let stderr = drain(Box::new(child.stderr.take().expect("piped stderr")));
+    let deadline = Instant::now() + REDUCE_TIMEOUT;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait for wj reduce") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            // an oracle process the reducer started may still hold the pipes: take what has come
+            let err = stderr
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_default();
+            panic!(
+                "wj reduce {} did not finish within {}s; stderr:\n{}",
+                input.display(),
+                REDUCE_TIMEOUT.as_secs(),
+                String::from_utf8_lossy(&err)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    Output {
+        status,
+        stdout: stdout.recv().unwrap_or_default(),
+        stderr: stderr.recv().unwrap_or_default(),
+    }
 }
 
 pub fn read_tree(dir: &Path) -> Vec<(String, String)> {

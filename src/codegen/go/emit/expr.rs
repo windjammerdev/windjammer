@@ -71,7 +71,7 @@ impl<'m> Go<'m> {
                 let id = ident(n);
                 Ok(if self.ptr_locals.contains_key(n) { format!("(*{id})") } else { id })
             }
-            PK::FnRef(n) => Ok(ident(n)),
+            PK::FnRef(n) => Ok(self.fn_name(n)),
             PK::Unary(op, a) => self.unary(*op, a),
             PK::Binary(op, a, b) => self.binary(*op, a, b),
             PK::Cast(a, to) => {
@@ -83,7 +83,11 @@ impl<'m> Go<'m> {
             PK::Index(a, i) => self.index(a, i),
             PK::Call { name, args } => {
                 let f = self.find_fn(None, name);
-                Ok(format!("{}({})", ident(name), self.args_for(f, args)?))
+                Ok(format!(
+                    "{}({})",
+                    self.fn_name(name),
+                    self.args_for(f, args)?
+                ))
             }
             PK::StdCall { module, name, args } => Ok(format!("{}({})", crate::codegen::portable::std_modules::go_symbol(module, name), self.plain_args(args)?)),
             PK::StaticCall { owner, name, args } => self.static_call(owner, name, args, &e.ty),

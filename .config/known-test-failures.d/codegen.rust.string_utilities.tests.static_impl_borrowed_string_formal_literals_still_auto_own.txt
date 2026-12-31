@@ -1,0 +1,2 @@
+# owner: ownership
+codegen::rust::string_utilities::tests::static_impl_borrowed_string_formal_literals_still_auto_own

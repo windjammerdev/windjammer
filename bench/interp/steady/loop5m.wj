@@ -1,0 +1,46 @@
+// A counting loop with a branch: `rounds` passes over 5,000,000 integers, each pass offset by the checksum so far.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn pass(offset: int) -> int {
+    let mut total: int = 0
+    let mut i: int = 0
+    while i < 5000000 {
+        let x = i * 3 + offset
+        if x % 7 == 0 { total += x } else { total -= 1 }
+        i += 1
+    }
+    total
+}
+
+fn kernel(rounds: int, seed: int) -> int {
+    let mut h = seed
+    let mut r = 0
+    while r < rounds {
+        h = fold(h, pass(h % 1000))
+        r += 1
+    }
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}
