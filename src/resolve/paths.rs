@@ -5,7 +5,7 @@
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
 use super::lookup::{Found, Guard, Ns};
-use super::prelude::{is_always_available, is_prelude_type};
+use super::prelude::{is_always_available, is_prelude_type, is_prelude_value};
 use super::res::{Reason, Res};
 use super::uses::{Binding, UseDecl};
 use crate::stdlib_surface::{std_functions, std_modules};
@@ -81,7 +81,7 @@ impl<'a> Collected<'a> {
             }
         }
         let found = self.lookup(ctx.module, name, ns);
-        if !found.is_empty() || is_always_available(name, Ns::Value) || is_prelude_type(name) || matches!(name, "std" | "core" | "alloc") {
+        if !found.is_empty() || is_prelude_value(name) || is_prelude_type(name) || matches!(name, "std" | "core" | "alloc") {
             return found;
         }
         let module_name = ns == Ns::Type && is_crate_like(name);
