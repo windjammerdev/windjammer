@@ -65,6 +65,7 @@ mod pattern;
 mod place;
 pub mod preflight;
 pub mod project;
+mod receiver;
 mod register;
 mod resolved;
 pub mod repl;
