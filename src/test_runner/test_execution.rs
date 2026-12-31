@@ -155,25 +155,21 @@ fn resolve_prebuilt_library(
         build_dir.clone()
     };
 
-    // Signatures / `emitted_rust_ref_params` live in the library's `metadata.json`. The tree the library's `lib.rs`
-    // declares decides first (metadata beside `lib.rs`, or in the tree it `include!`s); otherwise the search order the
+    // Signatures / `emitted_rust_ref_params` live in the library's `metadata.json`, found with the search order the
     // build uses for dependencies (`gen/`, the root, `src/`): a crate whose `lib.rs` is `include!("gen/mod.rs")`
-    // keeps it in `gen/`, not beside `lib.rs`.
-    let declared_dir = super::layout_detect::prebuilt_metadata_dir(&build_dir)?;
-    let metadata_dir = if declared_dir.join("metadata.json").is_file() {
-        declared_dir
-    } else {
-        match crate::compiler::find_library_metadata_root(&build_dir) {
-            Some(dir) => dir,
-            None => {
-                if !build_dir.join("lib.rs").is_file() {
-                    eprintln!(
-                        "WARNING: no metadata.json under {} (searched gen/, the root and src/): tests are compiled without the library's signatures",
-                        build_dir.display()
-                    );
-                }
-                build_dir.clone()
-            }
+    // keeps it in `gen/`, not beside `lib.rs`. Only when that search finds nothing does the tree `lib.rs`
+    // `include!`s decide (an included folder other than `gen/` or `src/`).
+    let metadata_dir = match crate::compiler::find_library_metadata_root(&build_dir) {
+        Some(dir) => dir,
+        None if build_dir.join("lib.rs").is_file() => {
+            super::layout_detect::prebuilt_metadata_dir(&build_dir)?
+        }
+        None => {
+            eprintln!(
+                "WARNING: no metadata.json under {} (searched gen/, the root and src/): tests are compiled without the library's signatures",
+                build_dir.display()
+            );
+            build_dir.clone()
         }
     };
 
