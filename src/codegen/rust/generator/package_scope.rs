@@ -4,8 +4,10 @@ use crate::codegen::rust::pattern_constants::PackageConstants;
 use crate::codegen::rust::CodeGenerator;
 use crate::embedded_assets::is_std_source;
 use crate::parser::Program;
+use crate::resolve::PackageTraitNames;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The files of a package build, index for index, and what is decided once over all of them.
 pub(crate) struct PackageScope<'a> {
@@ -15,6 +17,7 @@ pub(crate) struct PackageScope<'a> {
     /// Type name -> the modules that declare it.
     type_defining_modules: HashMap<String, Vec<Vec<String>>>,
     constants: PackageConstants<'a>,
+    trait_names: Arc<PackageTraitNames>,
 }
 
 impl<'a> PackageScope<'a> {
@@ -41,7 +44,14 @@ impl<'a> PackageScope<'a> {
             programs,
             type_defining_modules,
             constants,
+            trait_names: Arc::default(),
         }
+    }
+
+    /// The scope with what the trait names of its files mean.
+    pub(crate) fn with_trait_names(mut self, trait_names: Arc<PackageTraitNames>) -> Self {
+        self.trait_names = trait_names;
+        self
     }
 }
 
@@ -54,6 +64,7 @@ impl CodeGenerator<'_> {
             package.sources,
             package.programs,
         );
+        self.set_package_trait_names(package.trait_names.clone());
         let module =
             crate::resolve::module_path_from_file(package.source_root, &self.current_wj_file);
         self.set_pattern_constants(&package.constants, &module, program);

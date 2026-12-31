@@ -132,13 +132,8 @@ impl<'ast> CodeGenerator<'ast> {
                 };
 
                 if !traits.is_empty() {
-                    output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
-                    derives_deserialize |= traits.iter().any(|t| t == "Deserialize");
-
-                    // Track if this struct has PartialEq for enum derive inference
-                    if traits.iter().any(|t| t == "PartialEq") {
-                        // Note: partial_eq_types is already populated in pre-pass, no need to insert here
-                    }
+                    output.push_str(&self.derive_attribute(&traits));
+                    derives_deserialize |= DerivableTrait::Deserialize.listed_in(&traits);
                 }
             } else if decorator.is(DecoratorKind::Derive) {
                 // Special handling for @derive decorator - generates #[derive(Trait1, Trait2)]
@@ -151,8 +146,8 @@ impl<'ast> CodeGenerator<'ast> {
                         DerivableTrait::Copy.remove_from(&mut inferred);
                     }
                     let merged = CodeGenerator::merge_standard_derive_traits(traits, inferred);
-                    output.push_str(&format!("#[derive({})]\n", merged.join(", ")));
-                    derives_deserialize |= merged.iter().any(|t| t == "Deserialize");
+                    output.push_str(&self.derive_attribute(&merged));
+                    derives_deserialize |= DerivableTrait::Deserialize.listed_in(&merged);
 
                     if DerivableTrait::Copy.listed_in(&merged) {
                         self.copy_types_registry.insert(s.name.clone());
@@ -189,8 +184,8 @@ impl<'ast> CodeGenerator<'ast> {
         if !has_derive_decorator {
             let inferred_traits = self.infer_derivable_traits(s);
             if !inferred_traits.is_empty() {
-                output.push_str(&format!("#[derive({})]\n", inferred_traits.join(", ")));
-                derives_deserialize |= inferred_traits.iter().any(|t| t == "Deserialize");
+                output.push_str(&self.derive_attribute(&inferred_traits));
+                derives_deserialize |= DerivableTrait::Deserialize.listed_in(&inferred_traits);
 
                 // TDD FIX: Register this struct as Copy if it was inferred
                 // This allows other structs to know this type is Copy when checking their fields
@@ -480,12 +475,15 @@ impl<'ast> CodeGenerator<'ast> {
         // All enums get Clone, Debug by default
         // Only add PartialEq if ALL variants support it
         // Unit-only enums (no data) also get Copy
-        let mut traits = vec!["Clone".to_string(), "Debug".to_string()];
+        let mut traits = vec![
+            DerivableTrait::Clone.name().to_string(),
+            DerivableTrait::Debug.name().to_string(),
+        ];
 
         // Check if all variants support PartialEq
         let all_variants_partial_eq = self.all_enum_variants_are_partial_eq(&e.variants);
         if all_variants_partial_eq {
-            traits.push("PartialEq".to_string());
+            DerivableTrait::PartialEq.push_onto(&mut traits);
         }
 
         // WINDJAMMER PHILOSOPHY: Auto-derive Copy for enums when ALL variant fields are Copy types.
@@ -498,8 +496,8 @@ impl<'ast> CodeGenerator<'ast> {
             self.copy_types_registry.insert(e.name.clone());
         }
         if self.enum_is_serde_derivable(e) {
-            traits.push("Serialize".to_string());
-            traits.push("Deserialize".to_string());
+            DerivableTrait::Serialize.push_onto(&mut traits);
+            DerivableTrait::Deserialize.push_onto(&mut traits);
         }
         // Traits the user listed in `@derive(..)` (`Eq`, `PartialOrd`, `Ord`, `Hash`, ..) are honored too;
         // without them `a < b` on a `@derive(PartialOrd)` enum compiled to E0369 while the interpreter ran it.
@@ -515,7 +513,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         if !traits.is_empty() {
-            output.push_str(&format!("#[derive({})]\n", traits.join(", ")));
+            output.push_str(&self.derive_attribute(&traits));
         }
 
         let pub_prefix = if e.is_pub { "pub " } else { "" };
@@ -615,7 +613,7 @@ impl<'ast> CodeGenerator<'ast> {
                 &trait_decl
                     .supertraits
                     .iter()
-                    .map(|t| self.spell_std_item(t))
+                    .map(|t| self.bound_to_rust(t))
                     .collect::<Vec<_>>()
                     .join(" + "),
             );
@@ -901,7 +899,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         if let Some(trait_name) = &impl_block.trait_name {
             // Trait implementation: impl<T> Trait<TypeArgs> for Type<T>
-            output.push_str(&self.spell_std_item(trait_name));
+            output.push_str(&self.trait_to_rust(trait_name));
 
             // Generate trait type arguments if present: From<int> -> From<i64>
             if let Some(type_args) = &impl_block.trait_type_args {
@@ -938,7 +936,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        let inferred_output = Self::inferred_operator_output(impl_block).map(|ret| format!("type Output = {};\n", self.type_to_rust(ret)));
+        let inferred_output = self.inferred_operator_output(impl_block);
         if let Some(decl) = &inferred_output {
             output.push_str(&self.indent());
             output.push_str(decl);
@@ -1574,30 +1572,54 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// An operator impl (`impl Add for V`) that omits `type Output` takes the declared return type of its one
     /// operator method: the trait declares `Output` as that method's result, so the signature is the declaration.
-    fn inferred_operator_output<'a>(impl_block: &'a ImplBlock<'ast>) -> Option<&'a Type> {
+    fn inferred_operator_output(&self, impl_block: &ImplBlock<'ast>) -> Option<String> {
         impl_block
             .trait_name
             .as_deref()
-            .filter(|t| crate::type_classification::is_consuming_operator_trait(t))
-            .filter(|_| !impl_block.associated_types.iter().any(|a| crate::type_classification::is_operator_output_type(&a.name)))
+            .filter(|t| {
+                self.builtin_trait(t)
+                    .is_some_and(|t| t.is_consuming_operator())
+            })
+            .filter(|_| {
+                !impl_block
+                    .associated_types
+                    .iter()
+                    .any(|a| crate::type_classification::is_operator_output_type(&a.name))
+            })
             .and(match impl_block.functions.as_slice() {
                 [only] => only.return_type.as_ref(),
                 _ => None,
             })
+            .map(|ret| format!("type Output = {};\n", self.type_to_rust(ret)))
     }
 
     /// `self.clone()` (written, or inserted where `self` is reused) clones `Self<T>`, whose derived `Clone` needs
     /// `T: Clone`: an impl whose parameters do not state it gets it, so the Rust output type-checks.
-    fn add_clone_bound_for_self_clones(&self, output: &mut String, impl_block: &ImplBlock<'ast>, header_start: usize) {
+    fn add_clone_bound_for_self_clones(
+        &self,
+        output: &mut String,
+        impl_block: &ImplBlock<'ast>,
+        header_start: usize,
+    ) {
         if !impl_block.type_params.is_empty() && output.contains("self.clone()") {
-            let missing = |p: &crate::parser::TypeParam| !p.bounds.iter().any(|b| crate::type_classification::is_clone_bound(b));
+            let missing = |p: &crate::parser::TypeParam| {
+                !p.bounds
+                    .iter()
+                    .any(|b| self.builtin_trait(b) == Some(DerivableTrait::Clone))
+            };
             if impl_block.type_params.iter().any(missing) {
                 let mut with_clone = impl_block.type_params.clone();
                 for p in with_clone.iter_mut().filter(|p| missing(p)) {
-                    p.bounds.push("Clone".to_string());
+                    p.bounds
+                        .push(self.std_bound(DerivableTrait::Clone).to_string());
                 }
-                let (old_tp, new_tp) = (self.format_type_params(&impl_block.type_params), self.format_type_params(&with_clone));
-                let header_end = output[header_start..].find(" {\n").map_or(header_start, |i| header_start + i);
+                let (old_tp, new_tp) = (
+                    self.format_type_params(&impl_block.type_params),
+                    self.format_type_params(&with_clone),
+                );
+                let header_end = output[header_start..]
+                    .find(" {\n")
+                    .map_or(header_start, |i| header_start + i);
                 let header = output[header_start..header_end].replacen(&old_tp, &new_tp, 1);
                 output.replace_range(header_start..header_end, &header);
             }

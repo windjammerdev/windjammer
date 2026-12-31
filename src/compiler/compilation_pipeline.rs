@@ -181,7 +181,7 @@ pub fn build_project_with_config(
             crate::metadata::merge_file_skeleton_into_crate(&mut crate_metadata, file, &program);
         }
 
-        let mut analyzer = Analyzer::new();
+        let mut analyzer = Analyzer::new().with_trait_names(&build.trait_names);
         analyzer
             .check_forbidden_rust_patterns(&program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
@@ -216,10 +216,10 @@ pub fn build_project_with_config(
 
         global_signatures.merge(&first_pass_registry);
 
-        let copy_structs_list = analyzer.get_copy_structs();
-        let copy_structs_set: HashSet<String> = copy_structs_list.into_iter().collect();
+        let copy_structs_set: HashSet<String> = analyzer.get_copy_structs().into_iter().collect();
 
-        let mut analyzer_pass2 = Analyzer::new_with_copy_structs(copy_structs_set);
+        let mut analyzer_pass2 =
+            Analyzer::new_with_copy_structs(copy_structs_set).with_trait_names(&build.trait_names);
         analyzer_pass2.seed_module_const_types(crate_const_types.clone());
         analyzer_pass2
             .check_forbidden_rust_patterns(&program)
@@ -286,7 +286,7 @@ pub fn build_project_with_config(
             }
         }
 
-        build.set_constants(&mut codegen, file, &program);
+        build.set_package_names(&mut codegen, file, &program);
         let output_file = if !wj_files.contains(file) { super::lone_script_modules::declared_module_output(path, file, output, &mut codegen)? } else if wj_files.len() > 1 && library {
             let base_path = crate::project_paths::entry_root(path);
             let src_base =
