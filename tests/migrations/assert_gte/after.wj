@@ -1,0 +1,9 @@
+use std::test
+
+fn main() {
+    let n = 3
+    assert_ge(n, 1)
+    // assert_gte(&x) in a comment stays
+    let label = "assert_gte("
+    println("${label} passed")
+}

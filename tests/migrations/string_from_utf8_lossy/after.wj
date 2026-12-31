@@ -1,0 +1,3 @@
+fn decode(bytes: Vec<u8>) -> string {
+    String::from_utf8_lossy(bytes)
+}

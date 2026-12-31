@@ -21,6 +21,8 @@ pub(crate) struct IdiomScratch {
     pub(crate) binding_value_depth: u32,
     /// Locals bound to `lines()` / `split(..)` / `split_whitespace()` (their `next()` yields `&str`).
     pub(crate) text_iterator_locals: HashSet<String>,
+    /// Locals bound to the pieces of a split text or lazy adapters over them: iterators, whatever list the pieces make.
+    pub(crate) text_piece_locals: HashSet<String>,
     /// Locals bound to `text.split(..).next()` and the like: `Option<&str>` values.
     pub(crate) text_option_locals: HashSet<String>,
     /// A call argument is being generated: a block value in it is built into a fresh value (moved into a by-value
@@ -63,6 +65,9 @@ pub(crate) struct IdiomScratch {
     /// Free functions this file declares at top level: a bare call names one of them before a same-named
     /// function of any other module (lexical scope beats imports and other files).
     pub(crate) file_scope_fn_names: HashSet<String>,
+    /// Per emitted free function, which of its Rust formals are `String` (an owned text parameter that did not become
+    /// `&str` or `impl Into<String>`); recorded with `preregistered_free_function_emitted_params`.
+    pub(crate) free_fn_string_formals: std::collections::HashMap<String, Vec<bool>>,
     /// Functions of the standard library this file imports by name or through a glob
     /// (`use std::log::*` brings `debug`): they shadow a language intrinsic of the same name (ADR-0014).
     pub(crate) imported_std_fn_names: HashSet<String>,
@@ -77,12 +82,18 @@ pub(crate) struct IdiomScratch {
     pub(crate) expected_tuple_slots: Option<Vec<Type>>,
     /// Tuple slot types for every tuple literal element of the list literal being generated.
     pub(crate) list_elem_tuple_slots: Option<Vec<Type>>,
+    /// The constants in scope of this file that share their name with an enum variant (`pattern_constants.rs`): `None`
+    /// until the package driver, or the file on its own, records them.
+    pub(crate) pattern_constants: Option<super::pattern_constants::FileConstants>,
+    /// The `const` statements in scope of the statement being generated: name, and the enum it is a value of.
+    pub(crate) body_constants: Vec<(String, Option<String>)>,
 }
 
 impl<'ast> CodeGenerator<'ast> {
     /// Hand-written trait impls (`impl PartialEq for T`) suppress the matching auto-derive.
     pub(super) fn collect_user_trait_impls(&mut self, program: &Program<'_>) {
         self.ensure_call_targets(program);
+        self.ensure_pattern_constants(program);
         self.collect_file_scope(program);
         self.idiom.user_trait_impls.clear();
         for item in &program.items {
