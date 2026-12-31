@@ -113,10 +113,10 @@ impl Imports {
         for item in items {
             match item {
                 Item::Use { path, .. } => {
-                    if let [head, star] = path.as_slice() {
-                        if star == "*" {
-                            out.add_glob(crates, head);
-                        }
+                    // the functions right below the crate or module the glob names (`vs::*`, `vs::deep::*`)
+                    let joined = path.join("::");
+                    if let Some((head, module)) = joined.strip_suffix("*").and_then(|p| p.split_once("::")) {
+                        out.add_glob(crates, head, module);
                     }
                     out.add_use(crates, std::slice::from_ref(item));
                 }
@@ -134,13 +134,26 @@ impl Imports {
     /// hides a glob; it means a crate item only when it is `krate::name` of a Rust crate.
     fn add_use(&mut self, crates: &RustCrates, item: &[Item<'_>]) {
         for (name, path) in imported_paths(item) {
-            match path.split_once("::") {
-                Some((head, last))
-                    if !last.contains("::")
-                        && (crates.surface(head).is_some() || crates.is_rust_crate(head)) =>
+            let (head, below) = path.split_once("::").unwrap_or((path.as_str(), ""));
+            let in_module = |s: &Surface| {
+                s.nested.iter().any(|(n, _)| {
+                    n.strip_prefix(below)
+                        .is_some_and(|r| r.is_empty() || r.starts_with("::"))
+                })
+            };
+            match crates.surface(head) {
+                // a function, or the crate or module its functions are called through (`use vs as v`,
+                // `use vs::deep`, `deep::low(..)`)
+                Some(s) if !below.contains("::") || in_module(s) => {
+                    self.explicit
+                        .insert(name, (head.to_string(), below.to_string()));
+                }
+                None if !below.is_empty()
+                    && !below.contains("::")
+                    && crates.is_rust_crate(head) =>
                 {
                     self.explicit
-                        .insert(name, (head.to_string(), last.to_string()));
+                        .insert(name, (head.to_string(), below.to_string()));
                 }
                 _ => {
                     self.own.insert(name);
@@ -149,14 +162,26 @@ impl Imports {
         }
     }
 
-    fn add_glob(&mut self, crates: &RustCrates, head: &str) {
+    /// `use head::module*` (`module` is empty or ends in `::`): the functions right below it, and at the crate root its
+    /// types.
+    fn add_glob(&mut self, crates: &RustCrates, head: &str, module: &str) {
         let Some(s) = crates.surface(head) else {
             return;
         };
-        for n in s.fns.iter().map(|f| &f.name).chain(&s.types) {
-            let meaning = (head.to_string(), n.clone());
+        let fns = s.free_fns().filter_map(|(path, _)| {
+            path.strip_prefix(module)
+                .filter(|f| !f.contains("::"))
+                .map(|f| (f.to_string(), path.to_string()))
+        });
+        let types = s
+            .types
+            .iter()
+            .filter(|_| module.is_empty())
+            .map(|t| (t.clone(), t.clone()));
+        for (n, path) in fns.chain(types) {
+            let meaning = (head.to_string(), path);
             self.globs
-                .entry(n.clone())
+                .entry(n)
                 .and_modify(|m| {
                     if m.as_ref() != Some(&meaning) {
                         *m = None;
@@ -191,6 +216,15 @@ pub(crate) fn imports(
         .collect();
     out.extend(i.explicit);
     out
+}
+
+/// `f` below `module` (`""` for the crate itself).
+fn below(module: &str, f: &str) -> String {
+    if module.is_empty() {
+        f.to_string()
+    } else {
+        format!("{module}::{f}")
+    }
 }
 
 /// The name an item declares in its module's namespace.
@@ -410,11 +444,29 @@ impl Calls<'_, '_> {
                 .surface(krate)
                 .is_some_and(|s| s.types.iter().any(|t| t == ty))
         };
+        if let [h, rest @ ..] = parts.as_slice() {
+            // through the imported crate or module its functions are called by (`use vs::deep as d`, `d::low(..)`)
+            if !rest.is_empty() && !self.crates.is_rust_crate(h) {
+                if let Some((c, m)) = self.imports.get(h) {
+                    let f = below(m, &rest.join("::"));
+                    if self.is_free_fn(c, &f) {
+                        return Some((c.clone(), f));
+                    }
+                }
+            }
+        }
         match parts.as_slice() {
             // a local (a closure, a function value) hides an imported function
             [name] if self.local(name).is_some() => None,
-            [name] => self.imports.get(name).cloned(),
+            [name] => self.imports.get(name).filter(|(_, f)| !f.is_empty()).cloned(),
             [h, f] if self.crates.is_rust_crate(h) => Some((h.to_string(), f.to_string())),
+            [h, rest @ ..]
+                if rest.len() > 1
+                    && self.crates.is_rust_crate(h)
+                    && self.is_free_fn(h, &rest.join("::")) =>
+            {
+                Some((h.to_string(), rest.join("::")))
+            }
             [t, m] => {
                 let (krate, ty) = self.imported_type(t)?;
                 declared(krate, ty).then(|| (krate.clone(), format!("{ty}::{m}")))
@@ -424,6 +476,18 @@ impl Calls<'_, '_> {
             }
             _ => None,
         }
+    }
+
+    /// Is `path` (below the crate) that of a free function, declared or not? A longer path is one when it stands in a module
+    /// of the surface: `Regex::new` is a method and stays with the type checks.
+    fn is_free_fn(&self, krate: &str, path: &str) -> bool {
+        let Some((module, _)) = path.rsplit_once("::") else {
+            return true;
+        };
+        let in_module = |n: &str| n.rsplit_once("::").is_some_and(|(m, _)| m == module);
+        self.crates.surface(krate).is_some_and(|s| {
+            s.nested.iter().any(|(n, _)| in_module(n)) || s.skipped.iter().any(|(n, _)| in_module(n))
+        })
     }
 
     fn span(&self, loc: &Option<Location>, word: &str) -> Option<Span> {
@@ -521,31 +585,45 @@ impl Calls<'_, '_> {
             if let Some(sp) = self.span(loc, last) {
                 d = d.at(sp.with_label("not in the surface"));
             }
-            // candidates: the free functions, or the methods of the same type
-            let (owner, names): (Option<&str>, Vec<&str>) = match key.split_once("::") {
-                Some((ty, _)) => (
-                    Some(ty),
-                    s.methods
-                        .iter()
-                        .filter(|(t, _)| t == ty)
-                        .map(|(_, f)| f.name.as_str())
-                        .collect(),
-                ),
-                None => (None, s.fns.iter().map(|f| f.name.as_str()).collect()),
-            };
+            // candidates: the free functions (by their path below the crate: `deep::low`), or the methods of the same type
+            let free = self.is_free_fn(krate, key);
+            let (owner, names, name): (Option<&str>, Vec<&str>, &str) =
+                match key.split_once("::").filter(|_| !free) {
+                    Some((ty, _)) => (
+                        Some(ty),
+                        s.methods
+                            .iter()
+                            .filter(|(t, _)| t == ty)
+                            .map(|(_, f)| f.name.as_str())
+                            .collect(),
+                        last,
+                    ),
+                    None => (None, s.free_fns().map(|(path, _)| path).collect(), key),
+                };
             let best = names
                 .into_iter()
-                .map(|n| (crate::fuzzy_matcher::levenshtein_distance(last, n), n))
-                .filter(|(dist, _)| *dist <= (last.len() / 3).clamp(1, 3))
+                .map(|n| (crate::fuzzy_matcher::levenshtein_distance(name, n), n))
+                .filter(|(dist, _)| *dist <= (name.len() / 3).clamp(1, 3))
                 .min();
             let prefix = owner.map(|t| format!("{t}::")).unwrap_or_default();
+            // a function of a module is declared in its `pub mod` block
+            let in_module = key.rsplit_once("::").filter(|_| owner.is_none()).map(|(module, f)| {
+                format!("pub mod {} {{ pub fn {f}(..) }}", module.replace("::", " { pub mod "))
+                    + &" }".repeat(module.matches("::").count())
+            });
             d = match (s.skipped.iter().find(|(n, _)| n == key), best, owner) {
-                (Some((_, why)), _, _) => d.with_help(format!(
-                    "the generator skipped it ({why}); to declare it by hand run `wj rust-surface {krate} --write` and add `pub fn {key}(..)` to rust/{krate}.wji"
-                )),
+                (Some((_, why)), _, _) => {
+                    let declaration = in_module.unwrap_or_else(|| format!("pub fn {key}(..)"));
+                    d.with_help(format!(
+                        "the generator skipped it ({why}); to declare it by hand run `wj rust-surface {krate} --write` and add `{declaration}` to rust/{krate}.wji"
+                    ))
+                }
                 (None, Some((_, n)), _) => d.with_help(format!("a function with a similar name is declared: `{krate}::{prefix}{n}`")),
                 (None, None, Some(ty)) => d.with_help(format!("declare it in `impl {ty}` in {} (`pub fn {last}(..) -> ..`)", s.path.display())),
-                (None, None, None) => d.with_help(format!("declare it in {} (`pub fn {last}(..) -> ..`)", s.path.display())),
+                (None, None, None) => {
+                    let declaration = in_module.unwrap_or_else(|| format!("pub fn {last}(..) -> .."));
+                    d.with_help(format!("declare it in {} (`{declaration}`)", s.path.display()))
+                }
             };
             self.out.push(d);
             return;

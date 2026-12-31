@@ -173,6 +173,8 @@ fn every_public_function_is_declared_or_skipped_with_a_reason() {
         .chain(g.skipped.iter().map(|(n, _)| n.as_str()))
         .collect();
     for absent in [
+        "inner::shout",
+        "util::not_public",
         "private",
         "crate_only",
         "test_only",
@@ -184,9 +186,11 @@ fn every_public_function_is_declared_or_skipped_with_a_reason() {
     ] {
         assert!(!all.contains(absent), "{absent} must not appear: {all:?}");
     }
+    // `util::twice` is reachable under two names: `pub mod util` and `pub use util::*`
+    assert_eq!(sig(&g, "util::twice"), sig(&g, "twice"));
     assert_eq!(
         g.fns.len() + g.skipped.len(),
-        18,
+        19,
         "declared {:?}\nskipped {:?}",
         g.fns,
         g.skipped
@@ -273,8 +277,24 @@ fn render_header_and_filter() {
     // the generated text is a valid surface
     let s = crate::package::rust_surface::parse_surface("fixture", "x.wji".into(), cache.clone());
     assert!(s.problems.is_empty(), "{:?}", s.problems);
-    assert_eq!(s.fns.len(), g.fns.len());
+    assert_eq!(s.free_fns().count(), g.fns.len());
+    assert!(cache.contains("\npub mod util {\n\n    pub fn twice(n: u32) -> u32\n}\n"), "{cache}");
     assert_eq!(s.skipped.len(), g.skipped.len());
+}
+
+#[test]
+fn modules_nest_in_the_surface_as_in_the_crate() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    fixture(tmp.path());
+    let lib = "pub mod a {\n    pub fn f() {}\n    pub mod b { pub fn f(n: u8) {} mod c { pub fn hid() {} } }\n    #[cfg(windows)]\n    pub mod w { pub fn f() {} }\n}\n#[doc(hidden)]\npub mod internal { pub fn f() {} }\npub mod gone;\npub fn z() {}\n";
+    std::fs::write(tmp.path().join("src/lib.rs"), lib).unwrap();
+    let g = generate(&source(tmp.path(), &[])).unwrap();
+    assert_eq!(g.fns.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["z", "a::f", "a::b::f"]);
+    let text = render(&g, Mode::Cache, None);
+    assert!(text.contains("pub fn z()\n\npub mod a {\n\n    pub fn f()\n\n    pub mod b {\n\n        pub fn f(n: u8)\n    }\n}\n"), "{text}");
+    assert!(text.contains("// note: the module `a::w`, compiled only under `cfg(windows)`, was not read") && text.contains("// note: the source of the module `gone` was not found"), "{text}");
+    let s = crate::package::rust_surface::parse_surface("fixture", "x.wji".into(), text);
+    assert!(s.problems.is_empty() && s.get("a::b::f").unwrap().parameters.len() == 1, "{:?}", s.problems);
 }
 
 #[test]

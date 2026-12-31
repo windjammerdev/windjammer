@@ -162,8 +162,9 @@ pub fn declares_entry(decl: &FunctionDecl<'_>) -> bool {
     decl.name == "main" && decl.parent_type.is_none()
 }
 
-/// One file read and parsed for its `use` / `mod` items only.
-pub struct ParsedItems(Option<(crate::parser::Parser, Program<'static>)>);
+/// One file read and parsed for its `use` / `mod` items only (the program owns its nodes: the parser and its tokens
+/// are not kept).
+pub struct ParsedItems(Option<Program<'static>>);
 
 impl ParsedItems {
     /// A file that names no module is not parsed.
@@ -180,7 +181,7 @@ impl ParsedItems {
         let parsed = std::panic::catch_unwind(move || {
             let tokens = crate::lexer::Lexer::new(&text).tokenize_with_locations();
             let mut parser = crate::parser::Parser::new_with_source(tokens, name, text);
-            parser.parse().ok().map(|p| (parser, p))
+            parser.parse().ok()
         });
         Self(parsed.ok().flatten())
     }
@@ -188,7 +189,7 @@ impl ParsedItems {
 
 impl Walked for ParsedItems {
     fn items(&self) -> &[Item<'_>] {
-        self.0.as_ref().map(|(_, p)| &p.items[..]).unwrap_or_default()
+        self.0.as_ref().map(|p| &p.items[..]).unwrap_or_default()
     }
 }
 

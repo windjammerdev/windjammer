@@ -711,9 +711,8 @@ impl<'ast> CodeGenerator<'ast> {
                     if let Some(sig) = self.get_signature_with_global(callee) {
                         // P3.342: with the call's argument types, `send(pair.0, 7)` is `Sender<i64>`, not `Sender<T>`.
                         return sig.return_type.as_ref().map(|ret| {
-                            Self::instantiate_fn_return_from_args(ret, sig, arguments, |arg| {
-                                self.infer_expression_type(arg)
-                            })
+                            let ret = self.result_as_declared(name, ret);
+                            Self::instantiate_fn_return_from_args(&ret, sig, arguments, |arg| self.infer_expression_type(arg))
                         });
                     }
                 }
@@ -801,7 +800,7 @@ impl<'ast> CodeGenerator<'ast> {
         method: &str,
     ) -> Option<Type> {
         for recv in Self::deref_method_lookup_receivers(receiver) {
-            let Some(type_name) = Self::type_to_name(&recv) else {
+            let Some(type_name) = Self::type_to_name(&recv).map(|n| self.declared_type_path(n)) else {
                 continue;
             };
             let base = type_name.split('<').next().unwrap_or(type_name.as_str());
@@ -811,7 +810,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let from_registry = self.get_signature_with_global(&qualified).and_then(|sig| {
                     sig.return_type
                         .as_ref()
-                        .map(|ret| Self::substitute_stdlib_generics(ret, &recv))
+                        .map(|ret| Self::substitute_stdlib_generics(&self.method_result_as_declared(&type_name, ret), &recv))
                 });
                 // Stdlib MethodSignature table (HashMap::values → Iterator<&V>, P3.646).
                 // Prefer parameterized `Iterator<item>` over a bare `Iterator` stub from
