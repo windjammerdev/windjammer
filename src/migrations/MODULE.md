@@ -22,7 +22,7 @@ Whether a program type-checks; which release a project is on (`cli::fix` resolve
 `lexer`, `parser`, `parser_impl`, `resolve`, `source_map`, `platform` (layer `resolve`).
 
 ## Entry points
-`parse_rules`, `chain(from, to)`, `all_rules`, `apply`, `parse_version`, `import_offset`. `removed_names::{replacement, range_method, string_decode, removed_string_decode_call, utf8_decode, fix}`.
+`parse_rules`, `chain(from, to)`, `all_rules`, `apply`, `parse_version`, `import_offset`. `removed_names::{replacement, range_method, string_decode, removed_decode_message, removed_string_decode_call, utf8_decode, fix}`.
 
 ## Tests
 Unit tests in `mod.rs` (the loader, its errors, notes, versions, resolution: another library's same-named function, a program module named like a std module, a comment naming the import, `&` dropping), `facts.rs` (what the resolver reports per written call) and `removed_names.rs` (the renames; `tests/fixtures/removed_names/` is the golden every rename runs through). `tests/migrations_test.rs` (a golden pair per rule, no orphans, every file registered; every rewriting rule's after.wj passes `wj check` and prints the same interpreted and compiled). `wj fix --to` cases in `tests/promises/fmt_fix.toml`.

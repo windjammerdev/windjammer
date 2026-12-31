@@ -30,6 +30,13 @@ impl<'ast> CodeGenerator<'ast> {
             return None;
         }
 
+        // User-written `&mut x` names the place the callee writes: it is never stripped, whatever
+        // ownership the callee's signature records (`Vec::push(&mut rows[1], 9)` writes `rows[1]`;
+        // `rows[1].clone()` would write a copy and lose the write).
+        if is_user_mut_borrow(arg_expr) && arg_str.trim_start().starts_with("&mut ") {
+            return Some(arg_str.to_string());
+        }
+
         // User-written `&x` / `&mut x`: preserve only when callee expects a borrow.
         // Owned formals need IR coercion (clone/deref), not passthrough.
         if crate::codegen::rust::expression_helpers::is_reference_expression(arg_expr)
@@ -3772,4 +3779,15 @@ impl<'ast> CodeGenerator<'ast> {
 
         Some(coerced)
     }
+}
+
+/// Is `expr` a borrow the source wrote as `&mut place`?
+pub(crate) fn is_user_mut_borrow(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr,
+        Expression::Unary {
+            op: crate::parser::UnaryOp::MutRef,
+            ..
+        }
+    )
 }

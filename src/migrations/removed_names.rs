@@ -106,6 +106,11 @@ pub fn string_decode(method: &str) -> Option<bool> {
         .map(|(_, auto)| auto)
 }
 
+/// What every engine says of a call to the removed `String::method`.
+pub fn removed_decode_message(method: &str) -> String {
+    format!("cannot find function `{method}` in `String`: `String::{method}` was removed")
+}
+
 /// `wj fix`: apply every rename of every release's rules (std test functions, the `std::testing` module, `String`
 /// decodes, `(range).reversed()`). Returns the new text and the number of rewrites. Idempotent; strings, chars and
 /// comments are never touched.
