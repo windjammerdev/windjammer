@@ -1,0 +1,10 @@
+[[case]]
+name = "add refuses a path that does not exist and leaves wj.toml alone"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "dep", "--path", "nowhere"]
+exit = 1
+stderr_has = ["--path nowhere: path not found"]
+absent = ["Cargo.toml"]
+
+# --- wj new ----------------------------------------------------------------------------------------------------------

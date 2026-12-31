@@ -1,0 +1,8 @@
+[[case]]
+name = "economics has no ratio to a twin without ceremony"
+polarity = "positive"
+files = { "a.wj" = "fn main() {\n    let s = \"a\".to_string()\n}\n", "a.rs" = "fn main() {\n}\n" }
+args = ["economics", "a.wj", "--twin", "a.rs"]
+stdout_has = ["ceremony       1   twin      0   ratio -"]
+
+# --- wj self-install -------------------------------------------------------------------------------------------------

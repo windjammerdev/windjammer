@@ -367,8 +367,8 @@ mod owned_but_not_returned_tests {
             str_ref_optimizable_params: HashSet::new(),
             module_path: Vec::new(),
             module_const_types: Default::default(),
-            type_aliases: Default::default(),
-            imported_paths: Default::default(), param_traits: Default::default(),
+            type_aliases: Default::default(), generic_types: Default::default(),
+            imported_paths: Default::default(), glob_paths: Default::default(), file_scope: Default::default(), alias_imports: Default::default(), param_traits: Default::default(),
         };
 
         let mut linter = Linter::new();

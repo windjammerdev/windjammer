@@ -1,0 +1,7 @@
+[[case]]
+name = "agent mode cuts one byte past the line limit and leaves the limit whole"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"a\".repeat(400))\n    println(\"b\".repeat(402))\n    println(\"é\".repeat(201))\n}\n" }
+env = { WJ_AGENT = "1" }
+args = ["run", "--interpret", "m.wj"]
+stdout_has = ["aaaa\nbbbb", "bbbb [wj: line cut, 2 more byte(s)]\n", "éé [wj: line cut, 2 more byte(s)]\n", "exit status: 0"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "lint knows int32 as the width it names"
+polarity = "positive"
+files = { "w.wj" = "fn f(a: int32, b: int) -> bool { a > b }\nfn g(a: int32, b: i32) -> bool { a > b }\n" }
+args = ["lint", "w.wj"]
+stdout_has = ["`i32` and `int` without an explicit conversion [W0013]\n  --> w.wj:1:36", "0 error(s), 1 warning(s) found"]

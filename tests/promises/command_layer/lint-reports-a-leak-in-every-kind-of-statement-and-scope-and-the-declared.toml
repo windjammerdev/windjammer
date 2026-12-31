@@ -1,0 +1,60 @@
+[[case]]
+name = "lint reports a leak in every kind of statement and scope, and the declared receiver of an implementation never"
+polarity = "negative"
+args = ["lint", "leaks.wj"]
+exit = 1
+stdout_has = [
+    "leaks.wj:9:13\n  = note: the compiler will add `&mut` based on usage", "leaks.wj:9:24", "leaks.wj:10:13\n  = note: Windjammer infers ownership automatically", "leaks.wj:13:43",
+    "leaks.wj:16:17", "leaks.wj:17:9", "leaks.wj:19:19", "leaks.wj:20:8", "leaks.wj:21:13", "leaks.wj:23:13", "leaks.wj:25:15", "leaks.wj:26:13",
+    "leaks.wj:29:13", "leaks.wj:32:14", "leaks.wj:33:13", "leaks.wj:35:11", "leaks.wj:36:14", "leaks.wj:41:16",
+    "19 error(s), 0 warning(s) found",
+]
+
+[case.files]
+"leaks.wj" = '''
+trait Named {
+    fn name(self) -> string { "" }
+}
+struct Item { text: string, next: Option<int> }
+impl Named for Item {
+    fn name(&self) -> string { self.text }
+}
+impl Item {
+    fn grow(&mut self, by: &int) { self.next = Some(by) }
+    fn size(&self) -> int { self.text.len() }
+}
+mod inner {
+    pub fn first(v: Option<int>) -> int { v.unwrap() }
+}
+fn all(v: Option<int>, items: Vec<int>) -> int {
+    let mut n = v.unwrap()
+    n = v.expect("n")
+    defer println("${n}")
+    defer drop_it(v.unwrap())
+    if v.unwrap() > 1 {
+        n = v.unwrap()
+    } else {
+        n = v.unwrap()
+    }
+    while n < v.unwrap() {
+        n = v.unwrap()
+    }
+    loop {
+        n = v.unwrap()
+        break
+    }
+    for i in items.iter() {
+        n = v.unwrap() + i
+    }
+    match v.unwrap() {
+        1 => v.unwrap(),
+        _ => 2,
+    }
+    let k = items.len()
+    if k > 3 {
+        return v.unwrap()
+    }
+    n
+}
+fn drop_it(n: int) { println("${n}") }
+'''

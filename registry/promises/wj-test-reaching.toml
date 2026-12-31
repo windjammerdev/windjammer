@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --reaching"
+statement = "Run (or with --list, list) only the tests that reach the definition NAME through what they call or use"

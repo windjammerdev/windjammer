@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0221",
+    title: "Windjammer package linked by Cargo.toml but not declared in wj.toml",
+    severity: Severity::Error,
+    category: Category::Runtime,
+    origin: Origin::Runtime,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a package's Windjammer dependencies: the interpreter loads dependency source from it and the compiled build orders packages by it, so an edge only Cargo knows is a failure at run time (and a silent difference between the two loops). Declare the edge in `wj.toml`; the message names the line to add.",
+    cause: "`Cargo.toml` has `sib = { path = \"../sib\" }` where `../sib` is a Windjammer package, and `wj.toml` has no `sib` dependency.",
+    fix: "Add `sib = { path = \"../sib\" }` under `[dependencies]` in `wj.toml` (the message gives the exact line).",
+    example_bad: "app/Cargo.toml links `sib = { path = \"../sib\" }`, app/wj.toml has no `sib` dependency",
+    example_good: "app/wj.toml lists `sib = { path = \"../sib\" }` under [dependencies]",
+    front_end_checked: false,
+}

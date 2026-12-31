@@ -1,0 +1,6 @@
+[[case]]
+name = "new accepts dashes and underscores and says how to run a cli project"
+polarity = "positive"
+args = ["new", "my-app_2"]
+stdout_has = ["cd my-app_2\n  wj run src/main.wj"]
+creates = ["my-app_2/wj.toml"]

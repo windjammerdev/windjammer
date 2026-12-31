@@ -1,0 +1,7 @@
+[[case]]
+name = "new says how to build and serve a wasm project"
+polarity = "positive"
+args = ["new", "page", "--template", "wasm"]
+stdout_has = ["cd page\n  wj build --target wasm\n  cd www && python3 -m http.server 8000"]
+
+# --- wj fmt ----------------------------------------------------------------------------------------------------------

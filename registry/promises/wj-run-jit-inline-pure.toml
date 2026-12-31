@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --jit-inline-pure"
+statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_INLINE_PURE; on by default, WJ_JIT_INLINE_PURE=0 turns it off): inline a pure helper called in an expression into the loop's machine code; output is unchanged"

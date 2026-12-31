@@ -1,0 +1,7 @@
+[[case]]
+name = "check warns once, at the declaration, that an own function replaces a built-in name (W0022)"
+polarity = "negative"
+files = { "m.wj" = "fn assert(a: int) -> int {\n    a + 1\n}\n\nfn main() {\n    println(\"${assert(1)} ${assert(2)}\")\n}\n" }
+args = ["check", "--error-format", "agent", "{w}/m.wj"]
+exit = 0
+output_has = ["m.wj:1:4: warning W0022", "0 error(s), 1 warning(s)"]

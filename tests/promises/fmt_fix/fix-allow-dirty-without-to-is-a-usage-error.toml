@@ -1,0 +1,7 @@
+[[case]]
+name = "fix --allow-dirty without --to is a usage error"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["fix", "--allow-dirty", "{w}/m.wj"]
+exit = 2
+output_has = ["--to"]

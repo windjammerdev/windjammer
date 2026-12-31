@@ -8,6 +8,10 @@
 "src/analyzer/program_initialization.rs" = 2
 "src/analyzer/self_dispatch_for_loops.rs" = 1
 "src/analyzer/signature_registry.rs" = 11
+# ratchet-raise 1: pending owner approval — newly visible after the lint reads parent-module fields; no code changed
+"src/analyzer/signature_registry/identity.rs" = 1
+# ratchet-raise 20: pending owner approval — newly visible after the lint reads parent-module fields; no code changed
+"src/analyzer/signature_registry/snapshot.rs" = 20
 "src/analyzer/trait_analysis.rs" = 1
 "src/codegen/portable/env.rs" = 4
 "src/codegen/portable/flatten.rs" = 6

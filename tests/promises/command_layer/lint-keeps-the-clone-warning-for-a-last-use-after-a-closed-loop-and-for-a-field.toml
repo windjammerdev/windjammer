@@ -1,0 +1,31 @@
+[[case]]
+name = "lint keeps the clone warning for a last use after a closed loop and for a field"
+polarity = "positive"
+args = ["lint", "clones.wj"]
+stdout_has = ["clones.wj:3:13", "clones.wj:10:13", "0 error(s), 2 warning(s) found"]
+
+[case.files]
+"clones.wj" = '''
+struct Item { label: string }
+fn field(s: Item, label: string) -> int {
+    let n = s.label.clone()
+    take(n) + take(label)
+}
+fn after_loop(a: string) -> int {
+    for i in 0..3 {
+        println("${i}")
+    }
+    let b = a.clone()
+    if b.len() > 2 {
+        take(b)
+    } else {
+        3
+    }
+}
+fn other(a: string) -> int {
+    take(a)
+}
+fn take(s: string) -> int {
+    s.len()
+}
+'''

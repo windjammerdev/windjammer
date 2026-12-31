@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj fix --to"
+statement = "Migrate to release VERSION: apply the rule files `migrations/to-X.Y.Z.wj` of every release after --from, up to VERSION (a dry run unless --apply)"

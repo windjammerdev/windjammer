@@ -1,0 +1,5 @@
+[[case]]
+name = "eval prints a text that holds an equals sign"
+polarity = "positive"
+args = ["eval", "\"a=b\""]
+stdout_has = ["a=b"]

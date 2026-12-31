@@ -1,14 +1,19 @@
 //! Registry of generated files and region generators; the only place that maps names to code.
 
-use super::{gen_cli, gen_deps, gen_errors, gen_interp, gen_lang, gen_llms, gen_meta, gen_stdlib, gen_targets, util, Ctx, Finding};
+use super::{gen_cli, gen_deps, gen_errors, gen_grammar, gen_interp, gen_lang, gen_llms, gen_meta, gen_stdlib, gen_targets, util, Ctx, Finding};
 use std::collections::BTreeMap;
 
 pub const HEADER_MARK: &str = "GENERATED FILE - DO NOT EDIT";
 
-/// Generated files that are committed: none. A generated file in git is a merge conflict between every two PRs that touch
-/// its source, so every generated file is built by the docs pipeline (`PUBLISHED`). The list stays so that a new committed
-/// generated file is a deliberate, reviewed addition, and so region generators and the stray-header scan have one registry.
-pub const COMMITTED: &[(&str, &str)] = &[];
+/// Generated files that are committed. A generated file in git is a merge conflict between every two PRs that touch
+/// its source, so generated files are built by the docs pipeline (`PUBLISHED`); a committed one is a deliberate, reviewed
+/// addition. The only one is the TextMate grammar: GitHub Linguist and editors read it from the repository, so it must be
+/// a file in git. `wj-docs gen` rewrites it, `gen --check` / `check gen` fail when it differs from the generator, and
+/// `build_in_place` never touches it (so a check cannot heal the drift it is meant to report).
+pub const COMMITTED: &[(&str, &str)] = &[
+    ("editors/textmate/windjammer.tmLanguage.json", "textmate"),
+    ("vscode-extension/syntaxes/windjammer.tmLanguage.json", "textmate"),
+];
 
 /// Generated files that are built, never committed: `wj-docs gen --out DIR` writes them (default `target/docs-gen/`).
 /// Each must be listed in `.gitignore`, render without error, render identically twice, and not be tracked in git.
@@ -62,6 +67,7 @@ pub fn body(ctx: &Ctx, name: &str) -> Result<String, String> {
     Ok(match name {
         "cli" => gen_cli::cli(&ctx.cli),
         "keywords" => gen_lang::keywords(),
+        "textmate" => gen_grammar::textmate(),
         "intrinsics" => gen_lang::intrinsics(),
         "errors" => gen_errors::errors(ctx),
         "error_pages" => windjammer::diagnostics::pages::markdown(),
@@ -80,7 +86,7 @@ pub fn body(ctx: &Ctx, name: &str) -> Result<String, String> {
 
 pub fn render_file(ctx: &Ctx, name: &str) -> Result<String, String> {
     let b = body(ctx, name)?;
-    Ok(if matches!(name, "metrics" | "llms_txt" | "llms_full") {
+    Ok(if matches!(name, "metrics" | "llms_txt" | "llms_full" | "textmate") {
         b
     } else {
         format!("{}{}", header(name), b.trim_end().to_string() + "\n")
@@ -106,7 +112,7 @@ pub fn region(ctx: &Ctx, name: &str, args: &BTreeMap<String, String>) -> Result<
         "metric" => gen_meta::metric(ctx, args.get("key").ok_or("metric needs key=")?),
         other
             if COMMITTED.iter().chain(PUBLISHED).any(|(_, g)| *g == other)
-                && !matches!(other, "metrics" | "llms_txt" | "llms_full") =>
+                && !matches!(other, "metrics" | "llms_txt" | "llms_full" | "textmate") =>
         {
             body(ctx, other)
         }
@@ -116,13 +122,35 @@ pub fn region(ctx: &Ctx, name: &str, args: &BTreeMap<String, String>) -> Result<
 
 /// Build the in-place published files (`wj-docs build`): idempotent, atomic per file, never touches tracked files.
 pub fn build_in_place(ctx: &Ctx) -> Result<Vec<String>, String> {
-    write_all(ctx)
+    write_files(ctx, false)
 }
 
+/// Everything `gen` writes: the in-place published files and the committed ones.
 pub fn write_all(ctx: &Ctx) -> Result<Vec<String>, String> {
+    write_files(ctx, true)
+}
+
+/// Write the committed files made by one generator (`wj-docs gen-grammar`); returns the paths that changed.
+pub fn write_committed(ctx: &Ctx, generator: &str) -> Result<Vec<String>, String> {
+    let mut changed = Vec::new();
+    for (path, name) in COMMITTED.iter().filter(|(_, g)| *g == generator) {
+        let new = render_file(ctx, name)?;
+        let full = ctx.root.join(path);
+        if std::fs::read_to_string(&full).ok().as_deref() != Some(new.as_str()) {
+            std::fs::create_dir_all(full.parent().unwrap()).map_err(|e| e.to_string())?;
+            std::fs::write(&full, new).map_err(|e| format!("{}: {e}", full.display()))?;
+            changed.push(path.to_string());
+        }
+    }
+    Ok(changed)
+}
+
+/// Write the in-place published files, and the committed ones when `committed` (only `gen` does: see `COMMITTED`).
+fn write_files(ctx: &Ctx, committed: bool) -> Result<Vec<String>, String> {
     let mut changed = Vec::new();
     for (path, name) in COMMITTED
         .iter()
+        .filter(|_| committed)
         .chain(PUBLISHED.iter().filter(|(p, _)| in_place(p)))
     {
         let new = render_file(ctx, name)?;
@@ -180,7 +208,7 @@ pub const SITE: &str = "https://jeffreyfriedman.github.io/windjammer/";
 /// Render every published file into `out` (`wj-docs gen --out`); returns the paths written.
 pub fn write_published(ctx: &Ctx, out: &std::path::Path) -> Result<Vec<String>, String> {
     let mut written = Vec::new();
-    write_all(ctx)?; // renderers such as llms-full.txt read the built pages
+    build_in_place(ctx)?; // renderers such as llms-full.txt read the built pages
     for (path, name) in PUBLISHED {
         let full = out.join(out_rel(path));
         std::fs::create_dir_all(full.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -191,7 +219,7 @@ pub fn write_published(ctx: &Ctx, out: &std::path::Path) -> Result<Vec<String>, 
 }
 
 pub fn check(ctx: &Ctx) -> Vec<Finding> {
-    let mut out = check_committed(ctx);
+    let mut out = check_committed_with(ctx, &render_file);
     out.extend(check_published(ctx, &render_file));
     out
 }
@@ -200,10 +228,12 @@ fn is_generated_header(text: &str) -> bool {
     text.lines().take(3).any(|l| l.contains(HEADER_MARK))
 }
 
-fn check_committed(ctx: &Ctx) -> Vec<Finding> {
+/// Committed generated files must equal their generator's output. `render` is a parameter so tests can plant a generator
+/// whose table changed without the file being regenerated.
+pub fn check_committed_with(ctx: &Ctx, render: &dyn Fn(&Ctx, &str) -> Result<String, String>) -> Vec<Finding> {
     let mut out = Vec::new();
     for (path, name) in COMMITTED {
-        match render_file(ctx, name) {
+        match render(ctx, name) {
             Err(e) => out.push(Finding::fail("gen", path, 0, e)),
             Ok(want) => {
                 let have = ctx.read(path);

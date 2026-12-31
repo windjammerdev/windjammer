@@ -1,0 +1,7 @@
+[[case]]
+name = "fix --to with no pin and no --from refuses to guess"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["fix", "--to", "0.50.0", "{w}/m.wj"]
+exit = 1
+output_has = ["no toolchain pin", "pass --from"]

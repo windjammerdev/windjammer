@@ -1,0 +1,7 @@
+[[case]]
+name = "cache setup writes the shell helpers"
+polarity = "positive"
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "setup"]
+stdout_has = ["source {w}/cache/env.sh"]
+creates = ["cache/env.sh", "cache/env.ps1"]

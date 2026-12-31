@@ -1,0 +1,8 @@
+[[case]]
+name = "cache prune --aggressive --force removes the verify tree and lists it"
+polarity = "positive"
+files = { "cache/cargo-target/verify/debug/part" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache", WJ_DISK_FREE_MIN_GIB = "0" }
+args = ["cache", "prune", "--aggressive", "--force"]
+stdout_has = ["Freed approximately", "removed {w}/cache/cargo-target/verify"]
+absent = ["cache/cargo-target/verify/debug/part"]

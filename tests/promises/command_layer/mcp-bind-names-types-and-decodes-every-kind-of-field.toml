@@ -1,0 +1,29 @@
+[[case]]
+name = "mcp bind names, types and decodes every kind of field"
+polarity = "positive"
+args = ["mcp", "bind", "my-server", "--tools", "tools.json"]
+stdout_has = [
+    "pub struct XmlhttpFetchArgs {\n    pub extra: Option<string>,\n    pub limit: Option<int>,\n    pub mode: Option<bool>,\n    pub ratio: float,\n    pub tags: Option<Vec<string>>,\n    pub url: string,\n}",
+    "limit: mcp::get_int(j, \"limit\")", "mode: mcp::get_bool(j, \"mode\")", "ratio: mcp::get_float(j, \"ratio\") ?? 0.0", "let some_4 = Some(mcp::get_strings(j, \"tags\"))",
+    "pub struct XmlhttpFetchResult {\n    pub counts: Vec<int>,\n    pub names: Vec<string>,\n    pub pages: Vec<XmlhttpFetchResultPagesItem>,\n    pub score: float,\n}",
+    "counts: mcp::get_ints(j, \"counts\")", "names: mcp::get_strings(j, \"names\")", "for r in mcp::get_items(j, \"pages\") {",
+    "pub fn xmlhttp_fetch(args: XmlhttpFetchArgs) -> Result<XmlhttpFetchResult, string> {",
+    "pub fn get2nd_item() -> Result<string, string> {\n    mcp::call(\"my-server\", \"get2ndItem\", \"{}\")",
+]
+output_lacks = ["some_0", "some_1"]
+
+[case.files]
+"tools.json" = '''
+[
+  {"name": "XMLHttp  fetch!", "description": "Fetch a page.",
+   "inputSchema": {"type": "object", "required": ["url", "ratio"], "properties": {
+     "url": {"type": "string"}, "ratio": {"type": "number"}, "limit": {"type": ["null", "integer"]},
+     "mode": {"anyOf": [{"type": "null"}, {"type": "boolean"}]}, "tags": {"type": "array", "items": {"type": "string"}},
+     "extra": {"oneOf": [{"type": "string"}, {"type": "integer"}]}}},
+   "outputSchema": {"type": "object", "required": ["names", "score"], "properties": {
+     "names": {"type": "array", "items": {"type": "string"}}, "counts": {"type": "array", "items": {"type": "integer"}},
+     "pages": {"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}},
+     "score": {"type": "number"}}}},
+  {"name": "get2ndItem", "inputSchema": {"type": "object"}}
+]
+'''

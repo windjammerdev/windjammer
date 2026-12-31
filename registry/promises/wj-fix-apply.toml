@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj fix --apply"
+statement = "With --to: write the migrated files (default: only report what would change)"

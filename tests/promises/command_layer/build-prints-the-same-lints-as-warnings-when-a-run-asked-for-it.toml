@@ -1,0 +1,7 @@
+[[case]]
+name = "build prints the same lints as warnings when a run asked for it"
+polarity = "positive"
+files = { "b.wj" = "trait Shape {\n    fn area(self) -> int\n}\nfn main() {\n    let v: Option<int> = Some(1)\n    println(\"${v.unwrap()}\")\n}\n" }
+env = { WJ_RUN_LINTS_WARN = "1" }
+args = ["build", "--no-cargo", "b.wj", "-o", "out"]
+stderr_has = ["warning: explicit .unwrap() call [W0002]", "note: these lints do not stop `wj run`"]

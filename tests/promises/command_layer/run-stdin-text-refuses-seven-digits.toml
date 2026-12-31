@@ -1,0 +1,7 @@
+[[case]]
+name = "run --stdin-text refuses seven digits"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "\\u{0000041}", "m.wj"]
+exit = 2
+stderr_has = ["error: --stdin-text: `\\u{...}` holds one to six hex digits (at byte 0 of the text)"]

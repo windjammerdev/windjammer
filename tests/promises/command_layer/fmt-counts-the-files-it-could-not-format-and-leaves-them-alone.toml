@@ -1,0 +1,10 @@
+[[case]]
+name = "fmt counts the files it could not format and leaves them alone"
+polarity = "negative"
+files = { "one.wj" = "fn main( {\n", "two.wj" = "fn other( {\n", "ok.wj" = "fn main() {\n}\n" }
+args = ["fmt", "one.wj", "two.wj", "ok.wj"]
+exit = 1
+stderr_has = ["cannot format one.wj: it does not parse", "2 file(s) could not be formatted"]
+file_has = { "one.wj" = "fn main( {\n" }
+
+# --- wj eval, wj run - -----------------------------------------------------------------------------------------------

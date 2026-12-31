@@ -246,6 +246,7 @@ impl<'ast> CodeGenerator<'ast> {
         call_arg_count: Option<usize>,
     ) -> Option<crate::analyzer::FunctionSignature> {
         match function {
+            _ if self.calls_local_value(function) => None,
             Expression::Identifier { name, .. } => {
                 let simple = name.rsplit("::").next().unwrap_or(name.as_str());
                 call_arg_count
@@ -433,8 +434,7 @@ impl<'ast> CodeGenerator<'ast> {
             // stubs / bare `get` homonyms that otherwise look like owned emitters.
             // Prefer module-qualified key — multipass often resolves MethodCall sig.name
             // as bare `get` with Owned WJ stub.
-            let runtime_key =
-                self.qualified_method_key(None, object, method);
+            let runtime_key = self.declared_method_key(object, method);
             let runtime_borrow = crate::codegen::rust::stdlib_method_traits::runtime_std_param_needs_auto_borrow_resolved(
                 &self.signature_registry,
                 &runtime_key,

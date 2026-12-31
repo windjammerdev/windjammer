@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj fix --allow-dirty"
+statement = "With --to --apply: write even when the git work tree has uncommitted changes or there is none"

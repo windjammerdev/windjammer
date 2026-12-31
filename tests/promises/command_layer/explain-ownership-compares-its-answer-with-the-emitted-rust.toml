@@ -1,0 +1,6 @@
+[[case]]
+name = "explain-ownership compares its answer with the emitted Rust"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let s = \"a\"\n    let t = s.clone()\n    println(\"${t} ${s}\")\n}\n" }
+args = ["explain-ownership", "m.wj"]
+stdout_has = ["local s: solver=String emitted=String"]

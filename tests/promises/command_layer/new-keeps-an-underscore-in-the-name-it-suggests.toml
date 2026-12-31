@@ -1,0 +1,6 @@
+[[case]]
+name = "new keeps an underscore in the name it suggests"
+polarity = "negative"
+args = ["new", "My_App.v2"]
+exit = 1
+stderr_has = ["(try `wj new my_app-v2`)"]

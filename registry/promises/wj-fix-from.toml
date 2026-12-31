@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj fix --from"
+statement = "The release the code is on (default: the release of the project's toolchain pin)"

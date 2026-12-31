@@ -1,0 +1,13 @@
+[[case]]
+name = "rust-surface --fn says why the function it was asked for is left out"
+polarity = "negative"
+args = ["rust-surface", "tiny", "--fn", "twice", "--fn", "show"]
+exit = 1
+stderr_has = ["`tiny::show` cannot be generated (generic over"]
+output_lacks = ["pub fn twice"]
+
+[case.files]
+"wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\ntiny = { path = \"tiny\" }\n"
+"main.wj" = "fn main() {\n}\n"
+"tiny/Cargo.toml" = "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+"tiny/src/lib.rs" = "pub fn twice(n: i64) -> i64 { n * 2 }\npub fn show<T: std::fmt::Debug>(t: T) -> String { format!(\"{t:?}\") }\n"

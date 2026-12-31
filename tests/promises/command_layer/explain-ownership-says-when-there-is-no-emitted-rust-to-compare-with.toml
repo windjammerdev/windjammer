@@ -1,0 +1,9 @@
+[[case]]
+name = "explain-ownership says when there is no emitted Rust to compare with"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let a = 1\n    a = 2\n}\n" }
+args = ["explain-ownership", "m.wj", "--json"]
+json = true
+stdout_has = ["\"has_emitted\": false"]
+
+# --- wj cache, wj clean ----------------------------------------------------------------------------------------------

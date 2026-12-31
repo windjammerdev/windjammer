@@ -1,0 +1,7 @@
+[[case]]
+name = "build refuses the lints that are errors and places the others at the receiver"
+polarity = "negative"
+files = { "b.wj" = "trait Shape {\n    fn area(self) -> int\n}\nfn main() {\n    let v: Option<int> = Some(1)\n    println(\"${v.unwrap()}\")\n}\n" }
+args = ["build", "--no-cargo", "b.wj", "-o", "out"]
+exit = 1
+stderr_has = ["error: explicit .unwrap() call [W0002]\n  --> b.wj:6:18", "[W0016]\n  --> b.wj:2:13", "Rust leakage errors in b.wj"]

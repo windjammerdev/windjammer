@@ -17,7 +17,7 @@ Details and migration status: [docs/IR_SOLVER_CODEGEN_ARCHITECTURE.md](docs/IR_S
 
 Compiler bugs are not tracked in the repository tree ([ADR-0013](docs/adr/0013-bug-triage-tracker.md)). Add a minimal,
 generic failing test under `tests/` (`bug_<behavior>_test.rs`), then fix it. Known failures live in
-`.config/known-test-failures.txt` (a ratchet: it only shrinks). `bd` is an optional local tracker.
+`.config/known-test-failures.d` (a ratchet: it only shrinks). `bd` is an optional local tracker.
 
 ## Tests
 

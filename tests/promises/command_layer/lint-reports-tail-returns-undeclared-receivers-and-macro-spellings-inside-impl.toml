@@ -1,0 +1,30 @@
+[[case]]
+name = "lint reports tail returns, undeclared receivers and macro spellings inside impl and mod"
+polarity = "positive"
+args = ["lint", "scopes.wj"]
+stdout_has = [
+    "trailing `return` is redundant [W0009]\n  --> scopes.wj:4:9", "trailing `return` is redundant [W0009]\n  --> scopes.wj:9:9",
+    "`Shape::area` has no body and does not declare its receiver", "[W0008]\n  --> scopes.wj:16:5", "[W0007]\n  --> scopes.wj:17:13",
+]
+
+[case.files]
+"scopes.wj" = '''
+struct Tree { label: string }
+impl Tree {
+    fn name(self) -> int {
+        return 7
+    }
+}
+mod inner {
+    fn deep() -> int {
+        return 8
+    }
+    trait Shape {
+        fn area(self) -> int
+    }
+}
+fn old(n: int) {
+    println!("{}", n)
+    let v = vec![1, 2]
+}
+'''

@@ -1,0 +1,62 @@
+[[case]]
+name = "lint reports a function that ends without its value in every shape and scope"
+polarity = "negative"
+args = ["lint", "values.wj"]
+exit = 1
+stdout_has = [
+    "`pair` declares a return type but ends without a value: the last statement is a `let`",
+    "`point` declares a return type but ends without a value: the last statement is a `let`",
+    "`assigned` declares a return type but ends without a value: the last statement is an assignment",
+    "`looped` declares a return type but ends without a value: the last statement is a loop",
+    "`whiled` declares a return type but ends without a value: the last statement is a loop",
+    "`matched` declares a return type but ends without a value: the last statement is a `let`",
+    "`get` declares a return type but ends without a value: the last statement is a `let`",
+    "`deep` declares a return type but ends without a value: the last statement is a `let`",
+    "8 error(s), 0 warning(s) found",
+]
+
+[case.files]
+"values.wj" = '''
+struct Point { x: int }
+fn pair() -> (int, int) {
+    let a = 1
+}
+fn point() -> Point {
+    let a = 1
+}
+fn unit() -> () {
+    let a = 1
+}
+fn assigned() -> int {
+    let mut a = 1
+    a = 2
+}
+fn looped() -> int {
+    for i in 0..3 {
+        println("${i}")
+    }
+}
+fn whiled(n: int) -> int {
+    while n > 100 {
+        println("big")
+    }
+}
+fn matched(n: int) -> int {
+    match n {
+        1 => {
+            let b = 2
+        }
+        _ => 3,
+    }
+}
+impl Point {
+    fn get(self) -> int {
+        let a = 1
+    }
+}
+mod inner {
+    fn deep() -> int {
+        let a = 1
+    }
+}
+'''

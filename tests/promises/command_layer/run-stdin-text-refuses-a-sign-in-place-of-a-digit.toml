@@ -1,0 +1,7 @@
+[[case]]
+name = "run --stdin-text refuses a sign in place of a digit"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "\\u{+41}", "m.wj"]
+exit = 2
+stderr_has = ["holds one to six hex digits"]

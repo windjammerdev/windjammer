@@ -1,0 +1,7 @@
+[[case]]
+name = "run --stdin-text names the input with the bad escape when there are several"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "ok", "--stdin-text", "a\\q", "m.wj"]
+exit = 2
+stderr_has = ["error: --stdin-text (input 2): unknown escape `\\q`", "(at byte 1 of the text)"]

@@ -1,0 +1,5 @@
+[[case]]
+name = "wj explain WJ0221 describes the undeclared edge and the fix"
+polarity = "positive"
+args = ["explain", "WJ0221"]
+stdout_has = ["Cargo.toml", "wj.toml", "[dependencies]"]

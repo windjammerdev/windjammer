@@ -1,0 +1,5 @@
+[[case]]
+name = "new says how to test a lib project"
+polarity = "positive"
+args = ["new", "shapes", "--template", "lib"]
+stdout_has = ["cd shapes\n  wj test"]

@@ -1,0 +1,7 @@
+[[case]]
+name = "add outside a project says that wj.toml is missing"
+polarity = "negative"
+args = ["add", "dep"]
+exit = 1
+stderr_has = ["wj.toml not found in current directory"]
+absent = ["wj.toml", "Cargo.toml"]

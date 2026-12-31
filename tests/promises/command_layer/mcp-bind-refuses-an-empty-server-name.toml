@@ -1,0 +1,9 @@
+[[case]]
+name = "mcp bind refuses an empty server name"
+polarity = "negative"
+files = { "tools.json" = "[]" }
+args = ["mcp", "bind", "", "--tools", "tools.json"]
+exit = 1
+stderr_has = ["is not a usable server name"]
+
+# --- wj rust-surface, wj replay --------------------------------------------------------------------------------------

@@ -1,0 +1,5 @@
+[[case]]
+name = "eval prints a call whose closure has a binding"
+polarity = "positive"
+args = ["eval", "[1, 2, 3].iter().map(|x| { let y = x * 2; y }).sum()"]
+stdout_has = ["12"]

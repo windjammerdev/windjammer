@@ -1,0 +1,6 @@
+[[case]]
+name = "new refuses a path with backslashes"
+polarity = "negative"
+args = ["new", "a\\b"]
+exit = 1
+stderr_has = ["Project name cannot contain path separators"]

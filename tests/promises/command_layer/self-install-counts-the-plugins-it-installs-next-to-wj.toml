@@ -1,0 +1,10 @@
+[[case]]
+name = "self-install counts the plugins it installs next to wj"
+polarity = "positive"
+files = { "plugins/wj-lint" = "lint", "plugins/wj-game" = "game", "plugins/wj-other" = "other", "home/keep" = "" }
+env = { WJ_PLUGIN_PATH = "{w}/plugins", HOME = "{w}/home" }
+os = "unix"
+args = ["self-install"]
+stdout_has = ["installed wj-game", "installed wj-lint", "Installed 3 binary(ies)", ".wj/bin is not in your PATH", "export PATH="]
+file_has = { "home/.wj/bin/wj-lint" = "lint", "home/.wj/bin/wj-game" = "game" }
+absent = ["home/.wj/bin/wj-other"]

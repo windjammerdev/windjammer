@@ -1,0 +1,8 @@
+[[case]]
+name = "build prints no note about a run when every lint is a warning anyway"
+polarity = "positive"
+files = { "b.wj" = "trait Shape {\n    fn area(self) -> int\n}\nfn main() {\n    println(\"ok\")\n}\n" }
+env = { WJ_RUN_LINTS_WARN = "1" }
+args = ["build", "--no-cargo", "b.wj", "-o", "out"]
+stderr_has = ["[W0016]"]
+output_lacks = ["note: these lints do not stop"]

@@ -1,0 +1,5 @@
+[[case]]
+name = "wj explain W0021 describes an extern fn that nothing defines and the fix"
+polarity = "positive"
+args = ["explain", "W0021"]
+stdout_has = ["extern fn", "ffi", "C library"]

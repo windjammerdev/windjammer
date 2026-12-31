@@ -17,7 +17,7 @@ This is the single versioning document. The cross-repository policy is a proposa
 - Every user-visible change is recorded in [../CHANGELOG.md](../CHANGELOG.md) under the version it ships in: until the
   release, as one fragment in `changelog.d/` ([../changelog.d/README.md](../changelog.d/README.md)).
 - A version is released by: updating the workspace version, `make check-versions`, full test suite against the known-failures
-  ratchet (`.config/known-test-failures.txt`), `wj run --interpret scripts/wj/changelog_collect.wj` (folds the fragments into CHANGELOG.md), tag `vX.Y.Z`, then the `release`/`publish` workflows.
+  ratchet (`.config/known-test-failures.d`), `wj run --interpret scripts/wj/changelog_collect.wj` (folds the fragments into CHANGELOG.md), tag `vX.Y.Z`, then the `release`/`publish` workflows.
 
 ## Proposed, not in force
 Lockstep core with compatible-range ecosystem repositories, a required-compiler field in `wj.toml`, and a 1.0 gate tied to the

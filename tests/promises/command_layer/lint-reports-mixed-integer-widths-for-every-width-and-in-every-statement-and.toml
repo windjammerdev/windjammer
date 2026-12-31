@@ -1,0 +1,75 @@
+[[case]]
+name = "lint reports mixed integer widths for every width and in every statement and expression"
+polarity = "positive"
+args = ["lint", "widths.wj"]
+stdout_has = [
+    "`u64` and `int` without an explicit conversion [W0013]\n  --> widths.wj:3:", "`i8` and `int`", "`i16` and `int`",
+    "`i128` and `int`", "`isize` and `int`", "`u8` and `int`", "`u16` and `int`", "`u32` and `int`",
+    "`u64` and `int` without an explicit conversion [W0013]\n  --> widths.wj:11:", "`u128` and `int`", "`usize` and `int`",
+    "widths.wj:2:", "widths.wj:16:14", "widths.wj:19:10", "widths.wj:21:19", "widths.wj:23:19", "widths.wj:25:13", "widths.wj:26:19",
+    "widths.wj:29:19", "widths.wj:32:19", "widths.wj:36:21", "widths.wj:41:17", "widths.wj:42:12", "widths.wj:43:19",
+    "widths.wj:44:23", "widths.wj:45:20", "widths.wj:47:11", "widths.wj:54:", "widths.wj:57:",
+    "0 error(s), 30 warning(s) found",
+]
+
+[case.files]
+"widths.wj" = '''
+struct S { v: int }
+fn w1(a: i32, b: int) -> bool { a < b }
+fn w2(a: uint, b: int) -> bool { a < b }
+fn w3(a: i8, b: int) -> bool { a < b }
+fn w4(a: i16, b: int) -> bool { a < b }
+fn w5(a: i128, b: int) -> bool { a < b }
+fn w6(a: isize, b: int) -> bool { a < b }
+fn w7(a: u8, b: int) -> bool { a < b }
+fn w8(a: u16, b: int) -> bool { a < b }
+fn w9(a: u32, b: int) -> bool { a < b }
+fn w10(a: u64, b: int) -> bool { a < b }
+fn w11(a: u128, b: int) -> bool { a < b }
+fn w12(a: usize, b: int) -> bool { a < b }
+fn w13(a: usize, b: usize) -> bool { a < b }
+fn returned(a: i32, b: int) -> bool {
+    return a < b
+}
+fn branches(a: i32, b: int) {
+    if a < b {
+        println("less")
+        let c = a < b
+    } else {
+        let d = a < b
+    }
+    while a < b {
+        let e = a < b
+    }
+    for i in 0..3 {
+        let f = a < b
+    }
+    loop {
+        let g = a < b
+        break
+    }
+    match b {
+        1 => take(a < b),
+        _ => take(true),
+    }
+}
+fn nested(a: i32, b: int, s: S, xs: Vec<bool>) {
+    let c = !(a < b)
+    take(a < b)
+    xs.contains(a < b)
+    let d = xs[pick(a < b)]
+    let e = make(a < b).v
+    let f = {
+        a < b
+    }
+}
+fn take(x: bool) {}
+fn pick(x: bool) -> usize { 0 }
+fn make(x: bool) -> S { S { v: 1 } }
+impl S {
+    fn cmp(self, a: i32, b: int) -> bool { a < b }
+}
+mod inner {
+    fn deep(a: i32, b: int) -> bool { a < b }
+}
+'''

@@ -1,0 +1,7 @@
+[[case]]
+name = "replay --script - reads the commands from standard input"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let x = 7\n    println(\"${x}\")\n}\n" }
+args = ["replay", "--simulate", "--script", "-", "m.wj"]
+stdin = "continue\n"
+stdout_has = ["[exited] status 0"]

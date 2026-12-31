@@ -150,4 +150,15 @@ mod tests {
         let d = tempfile::TempDir::new().unwrap();
         assert!(install(&d.path().join("nope"), false).is_err());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_cannot_be_inspected_is_reported_as_that() {
+        let d = tempfile::TempDir::new().unwrap();
+        let folder = Path::new(FILES[1].0).components().next().unwrap();
+        // the skill's folder is a file here: the skill is neither there nor missing
+        fs::write(d.path().join(folder), "").unwrap();
+        let e = install(d.path(), false).unwrap_err();
+        assert!(e.starts_with("Failed to inspect "), "{e}");
+    }
 }

@@ -1,0 +1,9 @@
+[[case]]
+name = "clean without --all leaves the target trees and says there was nothing to clean"
+polarity = "positive"
+files = { "target/release/a" = "0123456789", "root/cargo-target/shared/h" = "012" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/root", WJ_DISK_FREE_MIN_GIB = "0" }
+args = ["clean"]
+stdout_has = ["Nothing to clean"]
+output_lacks = ["Freed"]
+creates = ["target/release/a", "root/cargo-target/shared/h"]

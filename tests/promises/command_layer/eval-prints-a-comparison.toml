@@ -1,0 +1,5 @@
+[[case]]
+name = "eval prints a comparison"
+polarity = "positive"
+args = ["eval", "3 != 4"]
+stdout_has = ["true"]

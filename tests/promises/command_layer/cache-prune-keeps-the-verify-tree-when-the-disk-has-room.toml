@@ -1,0 +1,8 @@
+[[case]]
+name = "cache prune keeps the verify tree when the disk has room"
+polarity = "positive"
+files = { "cache/cargo-target/verify/debug/part" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache", WJ_DISK_FREE_MIN_GIB = "0" }
+args = ["cache", "prune"]
+stdout_has = ["Nothing to prune"]
+creates = ["cache/cargo-target/verify/debug/part"]

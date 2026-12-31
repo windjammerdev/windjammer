@@ -1,0 +1,8 @@
+[[case]]
+name = "new refuses a name that starts with a digit"
+polarity = "negative"
+args = ["new", "9lives"]
+exit = 1
+stderr_has = ["Invalid project name '9lives'", "starting with a letter"]
+output_lacks = ["(try"]
+absent = ["9lives"]

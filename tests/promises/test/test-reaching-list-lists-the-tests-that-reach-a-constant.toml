@@ -1,0 +1,7 @@
+[[case]]
+name = "test --reaching --list lists the tests that reach a constant"
+polarity = "positive"
+files = { "t/shapes_test.wj" = "const SCALE: int = 3\n\nfn scaled(x: int) -> int {\n    x * SCALE\n}\n\n@test\nfn test_scaled() {\n    assert_eq(scaled(2), 6)\n}\n\n@test\nfn test_plain() {\n    assert_eq(2, 2)\n}\n" }
+args = ["test", "--list", "--reaching", "SCALE", "{w}/t"]
+stdout_has = ["test_scaled", "1 test(s) in 1 file(s)"]
+output_lacks = ["test_plain"]

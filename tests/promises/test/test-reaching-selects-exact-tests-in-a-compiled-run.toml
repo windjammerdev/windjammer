@@ -1,0 +1,8 @@
+[[case]]
+name = "test --reaching selects exact tests in a compiled run"
+polarity = "positive"
+needs = "cargo"
+files = { "p/wj.toml" = "[package]\nname = \"reachdemo\"\nversion = \"0.1.0\"\n", "p/src/lib.wj" = "pub fn add(a: int, b: int) -> int {\n    a + b\n}\n\npub fn mul(a: int, b: int) -> int {\n    a * b\n}\n\n@test\nfn test_add() {\n    assert_eq(add(2, 3), 5)\n}\n\n@test\nfn test_mul() {\n    assert_eq(mul(2, 3), 6)\n}\n\n@test\nfn test_add_twice() {\n    assert_eq(add(add(1, 1), 1), 3)\n}\n" }
+args = ["test", "--reaching", "mul", "{w}/p"]
+stdout_has = ["test_mul ... ok", "1 passed; 0 failed", "2 filtered out"]
+output_lacks = ["test_add"]

@@ -1,0 +1,7 @@
+[[case]]
+name = "lint counts parser findings with the others"
+polarity = "negative"
+files = { "s.wj" = "fn a(x: String) -> int {\n    x.len()\n}\nfn b(x: string) -> string {\n    return x\n}\n" }
+args = ["lint", "s.wj"]
+exit = 1
+stdout_has = ["error: W0010: ", "[s.wj:1:15]", "1 error(s), 1 warning(s) found"]

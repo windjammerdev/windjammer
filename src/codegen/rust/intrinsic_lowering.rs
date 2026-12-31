@@ -10,6 +10,12 @@ use crate::parser::{Expression, Literal, Type};
 
 use super::CodeGenerator;
 
+/// The built-in a macro node (`name!(..)`, or the `format` node the parser makes of `"${x}"`) stands for. A program
+/// cannot declare a macro, so nothing of the program's can have the name. `None` for a macro of Rust's own (`write!`).
+pub(super) fn macro_node_intrinsic(name: &str) -> Option<Intrinsic> {
+    Intrinsic::from_macro_name(name)
+}
+
 /// Standard-library functions a `use` brings into scope by name: `use std::log::debug`,
 /// `use std::log::{debug, info}` and `use std::log::*` (every intrinsic-named function the module exports).
 pub(super) fn std_fn_names_imported_by(path: &[String], out: &mut std::collections::HashSet<String>) {
@@ -41,8 +47,30 @@ pub(super) fn expression_is_unit_or_diverging_intrinsic(expr: &Expression) -> bo
     intrinsic.is_some_and(|i| i.returns_unit() || i.diverges())
 }
 
+/// Double the braces that are text of a Rust string literal; those of a `\u{..}` escape belong to the escape.
 fn escape_format_braces(rust_literal: &str) -> String {
-    rust_literal.replace('{', "{{").replace('}', "}}")
+    let mut out = String::with_capacity(rust_literal.len());
+    let mut chars = rust_literal.chars();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        match c {
+            '{' | '}' => out.push(c),
+            '\\' => {
+                let escaped = chars.next();
+                out.extend(escaped);
+                if escaped == Some('u') {
+                    for c in chars.by_ref() {
+                        out.push(c);
+                        if c == '}' {
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 impl<'ast> CodeGenerator<'ast> {
@@ -53,11 +81,11 @@ impl<'ast> CodeGenerator<'ast> {
         arguments: &[(Option<String>, &Expression<'ast>)],
     ) -> Option<String> {
         let intr = Intrinsic::from_call_name(func_name)?;
-        let user_defined = self
-            .signature_registry
-            .get_signature(func_name)
-            .map(|sig| !sig.is_extern)
-            .unwrap_or(false);
+        let user_defined = self.call_names_own_item(func_name).unwrap_or_else(|| {
+            self.signature_registry
+                .get_signature(func_name)
+                .is_some_and(|sig| !sig.is_extern)
+        });
         if user_defined || self.idiom.imported_std_fn_names.contains(func_name) {
             return None;
         }
@@ -167,5 +195,13 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         format!("dbg!({inner})")
+    }
+
+    /// Std's own `assert` that this file imports (`use std::test::assert`) is the intrinsic. The program's own function
+    /// of that name is a call like any other.
+    pub(in crate::codegen::rust) fn calls_imported_std_assert(&self, func_name: &str) -> bool {
+        Intrinsic::from_call_name(func_name) == Some(Intrinsic::Assert)
+            && !self.bare_callee_is_declared_free_fn(func_name)
+            && self.std_callee(func_name).runtime.is_some()
     }
 }

@@ -1,0 +1,7 @@
+[[case]]
+name = "fmt --check - refuses unformatted input"
+polarity = "negative"
+stdin = "fn   main( ) {\n  let x=1\n}\n"
+args = ["fmt", "--check", "-"]
+exit = 1
+stderr_has = ["stdin is not formatted"]

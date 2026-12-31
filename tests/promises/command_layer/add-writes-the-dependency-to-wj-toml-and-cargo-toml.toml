@@ -1,0 +1,7 @@
+[[case]]
+name = "add writes the dependency to wj.toml and Cargo.toml"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n", "dep/wj.toml" = "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n" }
+args = ["add", "dep", "--path", "dep"]
+stdout_has = ["Added dep to wj.toml"]
+file_has = { "wj.toml" = "path = \"dep\"", "Cargo.toml" = "dep" }

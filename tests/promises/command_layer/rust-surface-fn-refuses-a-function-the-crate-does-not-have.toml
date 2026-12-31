@@ -1,0 +1,13 @@
+[[case]]
+name = "rust-surface --fn refuses a function the crate does not have"
+polarity = "negative"
+args = ["rust-surface", "tiny", "--fn", "twice", "--fn", "thrice"]
+exit = 1
+stderr_has = ["`tiny` 0.1.0 has no public free function `thrice`"]
+output_lacks = ["pub fn twice"]
+
+[case.files]
+"wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\ntiny = { path = \"tiny\" }\n"
+"main.wj" = "fn main() {\n}\n"
+"tiny/Cargo.toml" = "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+"tiny/src/lib.rs" = "pub fn twice(n: i64) -> i64 { n * 2 }\npub fn show<T: std::fmt::Debug>(t: T) -> String { format!(\"{t:?}\") }\n"

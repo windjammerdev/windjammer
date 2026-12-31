@@ -1,0 +1,6 @@
+[[case]]
+name = "eval in a project leaves no scratch directory behind"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "src/main.wj" = "fn main() {\n}\n" }
+args = ["eval", "println(fs.read_dir(\".wj-cache/eval\").unwrap().len())"]
+stdout_has = ["1"]

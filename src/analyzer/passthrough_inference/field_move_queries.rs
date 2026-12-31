@@ -2,7 +2,6 @@
 
 use crate::analyzer::{Analyzer, SignatureRegistry};
 use crate::parser::*;
-use std::collections::HashMap;
 
 impl<'ast> Analyzer<'ast> {
     pub(in crate::analyzer) fn expr_is_identifier(&self, expr: &Expression, name: &str) -> bool {
@@ -92,7 +91,7 @@ impl<'ast> Analyzer<'ast> {
 
     pub(crate) fn extract_function_name(&self, expr: &Expression) -> Option<String> {
         match expr {
-            Expression::Identifier { name, .. } => Some(name.clone()),
+            Expression::Identifier { name, .. } => Some(self.link_name(expr, name).to_string()),
             Expression::FieldAccess { object, field, .. } => {
                 if let Some(prefix) = self.extract_function_name(object) {
                     Some(format!("{}::{}", prefix, field))

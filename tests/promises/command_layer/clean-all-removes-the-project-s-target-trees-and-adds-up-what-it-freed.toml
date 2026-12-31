@@ -1,0 +1,10 @@
+[[case]]
+# each cache tree also holds the 88-byte marker file the command itself writes there
+name = "clean --all removes the project's target trees and adds up what it freed"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\n", "src/main.wj" = "fn main() {}\n", "target/release/a" = "0123456789", "target/release/deep/b" = "0123456789", "tool/target/release/c" = "01234", "web/target/debug/c2" = "01", "docs/release/notes" = "kept", "one/two/three/target/release/d" = "0123", "one/two/three/four/target/release/e" = "kept", ".hidden/target/release/f" = "kept", "node_modules/target/release/g" = "kept", "tool/target2/notes" = "kept", "root/cargo-target/shared/h" = "012" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/root" }
+args = ["clean", "--all"]
+stdout_has = ["target (20 bytes)", "target (5 bytes)", "target (4 bytes)", "target (2 bytes)", "shared (91 bytes)", "verify (88 bytes)", "Freed approximately 210 bytes"]
+creates = ["src/main.wj", "one/two/three/four/target/release/e", ".hidden/target/release/f", "node_modules/target/release/g", "tool/target2/notes", "docs/release/notes"]
+absent = ["target", "tool/target", "web/target", "one/two/three/target", "root/cargo-target/shared"]

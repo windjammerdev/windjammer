@@ -1,0 +1,6 @@
+[[case]]
+name = "cache path --verify prints the verify tree"
+polarity = "positive"
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "path", "--verify"]
+stdout_has = ["{w}/cache/cargo-target/verify"]

@@ -1,0 +1,12 @@
+[[case]]
+name = "self-install --dry-run counts the plugins and knows a PATH that is already right"
+polarity = "positive"
+files = { "plugins/wj-lint" = "lint", "plugins/wj-game" = "game", "home/keep" = "" }
+env = { WJ_PLUGIN_PATH = "{w}/plugins", HOME = "{w}/home", PATH = "/nowhere:{w}/home/.wj/bin" }
+os = "unix"
+args = ["self-install", "--dry-run"]
+stdout_has = ["would install wj-game", "Installed 3 binary(ies)", "is already in PATH"]
+output_lacks = ["export PATH="]
+absent = ["home/.wj"]
+
+# --- wj run --stdin-text, agent mode ---------------------------------------------------------------------------------

@@ -1,0 +1,10 @@
+[[case]]
+name = "clean --generated says how much each directory holds"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\n", "gen/sub/a.rs" = "{root}", "build/b.rs" = "b" }
+args = ["clean", "--generated", "--yes"]
+stdout_has = ["removed gen/ (0 KiB)", "removed build/ (0 KiB)", "removed 2 generated directories"]
+absent = ["gen", "build"]
+creates = ["wj.toml"]
+
+# --- wj economics ----------------------------------------------------------------------------------------------------

@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0022",
+    title: "Declaration replaces a built-in name",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Some names work in every module without a `use`: `println`, `format`, `panic`, `drop`, the assertions, `Some`, `Option`, `Vec`, `HashMap` and the like. A program may declare one of them itself, and then its own declaration is what the name means, interpreted and compiled, in the module that declares it and wherever it is imported. The built-in one cannot be named there any more, so the declaration is reported once.",
+    cause: "A function, constant, struct, enum, trait or type alias with the name of a built-in function or type.",
+    fix: "Rename the declaration, or keep it if replacing the built-in is what you want: the program runs either way. A method or an enum variant with such a name replaces nothing and is not reported.",
+    example_bad: "fn println(text: string) -> int {\n    text.len() as int\n}\nfn main() {\n    print(\"${println(\"abc\")}\")\n}",
+    example_good: "fn text_width(text: string) -> int {\n    text.len() as int\n}\nfn main() {\n    print(\"${text_width(\"abc\")}\")\n}",
+    front_end_checked: true,
+}

@@ -1,0 +1,8 @@
+[[case]]
+name = "run - runs the program on standard input"
+polarity = "positive"
+stdin = "fn main() {\n    println(\"from stdin\")\n}\n"
+args = ["run", "-"]
+stdout_has = ["from stdin"]
+
+# --- wj explain-ownership --------------------------------------------------------------------------------------------

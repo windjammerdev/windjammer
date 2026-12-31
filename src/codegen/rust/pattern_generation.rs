@@ -19,7 +19,7 @@ impl<'ast> CodeGenerator<'ast> {
         use crate::parser::EnumPatternBinding;
         match pattern {
             Pattern::Wildcard => "_".to_string(),
-            Pattern::Identifier(name) => name.clone(),
+            Pattern::Identifier(name) => self.spell_std_item(name),
             Pattern::MutBinding(name) => format!("mut {}", name),
             Pattern::Reference(inner) => format!("&{}", self.pattern_to_rust(inner)),
             Pattern::Ref(name) => format!("ref {}", name),
@@ -29,6 +29,11 @@ impl<'ast> CodeGenerator<'ast> {
                     patterns.iter().map(|p| self.pattern_to_rust(p)).collect();
                 format!("({})", rust_patterns.join(", "))
             }
+            Pattern::EnumVariant(variant, binding) if variant.starts_with("std::") => self
+                .pattern_to_rust(&Pattern::EnumVariant(
+                    self.spell_std_item(variant),
+                    binding.clone(),
+                )),
             Pattern::EnumVariant(variant, binding) => match binding {
                 EnumPatternBinding::Single(name) => format!("{}({})", variant, name),
                 EnumPatternBinding::Wildcard => format!("{}(_)", variant),
@@ -95,19 +100,30 @@ impl<'ast> CodeGenerator<'ast> {
         pattern: &Pattern,
         scrutinee_ty: Option<&Type>,
     ) -> String {
+        self.generate_pattern_for(pattern, scrutinee_ty, scrutinee_ty)
+    }
+
+    /// `scrutinee_ty` is the type a variant is qualified with. `matched` is the declared type of the part of the value this
+    /// pattern takes, also inside of a tuple, a payload or a field: it tells a constant from a variant of the same name.
+    fn generate_pattern_for(
+        &self,
+        pattern: &Pattern,
+        scrutinee_ty: Option<&Type>,
+        matched: Option<&Type>,
+    ) -> String {
         use crate::parser::EnumPatternBinding;
         match pattern {
-            Pattern::Wildcard => "_".to_string(),
-            Pattern::Identifier(name) => self.qualify_enum_variant_path(name, scrutinee_ty),
-            Pattern::MutBinding(name) => format!("mut {}", name),
+            Pattern::Identifier(name) if self.pattern_names_constant(name, matched) => name.clone(),
+            Pattern::Identifier(name) => {
+                let declares = |ty: &&Type| self.enum_with_variant(name, ty).is_some();
+                self.qualify_enum_variant_path(name, scrutinee_ty.or(matched.filter(declares)))
+            }
             Pattern::Reference(inner) => {
                 format!(
                     "&{}",
-                    self.generate_pattern_with_scrutinee(inner, scrutinee_ty)
+                    self.generate_pattern_for(inner, scrutinee_ty, matched)
                 )
             }
-            Pattern::Ref(name) => format!("ref {}", name),
-            Pattern::RefMut(name) => format!("ref mut {}", name),
             Pattern::EnumVariant(name, binding) => {
                 let qualified = self.qualify_enum_variant_path(name, scrutinee_ty);
                 match binding {
@@ -115,11 +131,12 @@ impl<'ast> CodeGenerator<'ast> {
                     EnumPatternBinding::Wildcard => format!("{}(_)", qualified),
                     EnumPatternBinding::None => qualified,
                     EnumPatternBinding::Tuple(patterns) => {
-                        let rust_patterns: Vec<String> = patterns
-                            .iter()
-                            .map(|p| self.generate_pattern_with_scrutinee(p, None))
-                            .collect();
-                        format!("{}({})", qualified, rust_patterns.join(", "))
+                        let slot = |i| self.payload_slot_type(name, matched, i);
+                        format!(
+                            "{}({})",
+                            qualified,
+                            self.generate_sub_patterns(patterns, slot)
+                        )
                     }
                     EnumPatternBinding::Struct(fields, has_wildcard) => {
                         if fields.is_empty() {
@@ -135,7 +152,11 @@ impl<'ast> CodeGenerator<'ast> {
                                     _ => format!(
                                         "{}: {}",
                                         n,
-                                        self.generate_pattern_with_scrutinee(pat, None)
+                                        self.generate_pattern_for(
+                                            pat,
+                                            None,
+                                            self.field_slot_type(name, matched, n)
+                                        )
                                     ),
                                 })
                                 .collect();
@@ -148,37 +169,41 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                 }
             }
-            Pattern::Literal(lit) => self.generate_literal(lit),
-            Pattern::Range {
-                start,
-                end,
-                inclusive,
-            } => {
-                let lo = start
-                    .as_ref()
-                    .map(|l| self.generate_literal(l))
-                    .unwrap_or_default();
-                let hi = end
-                    .as_ref()
-                    .map(|l| self.generate_literal(l))
-                    .unwrap_or_default();
-                format!("{}{}{}", lo, if *inclusive { "..=" } else { ".." }, hi)
-            }
             Pattern::Tuple(patterns) => {
-                let pattern_strs: Vec<String> = patterns
-                    .iter()
-                    .map(|p| self.generate_pattern_with_scrutinee(p, None))
-                    .collect();
-                format!("({})", pattern_strs.join(", "))
+                format!(
+                    "({})",
+                    self.generate_sub_patterns(patterns, |i| Self::tuple_slot_type(matched, i))
+                )
             }
             Pattern::Or(patterns) => {
                 let pattern_strs: Vec<String> = patterns
                     .iter()
-                    .map(|p| self.generate_pattern_with_scrutinee(p, scrutinee_ty))
+                    .map(|p| self.generate_pattern_for(p, scrutinee_ty, matched))
                     .collect();
                 pattern_strs.join(" | ")
             }
+            // nothing in these depends on the matched type
+            Pattern::Wildcard
+            | Pattern::MutBinding(_)
+            | Pattern::Ref(_)
+            | Pattern::RefMut(_)
+            | Pattern::Literal(_)
+            | Pattern::Range { .. } => self.pattern_to_rust(pattern),
         }
+    }
+
+    /// The patterns of a tuple or a payload, comma-separated; `slot` is the declared type of the part each one takes.
+    fn generate_sub_patterns<'t>(
+        &self,
+        patterns: &[Pattern],
+        slot: impl Fn(usize) -> Option<&'t Type>,
+    ) -> String {
+        let parts: Vec<String> = patterns
+            .iter()
+            .enumerate()
+            .map(|(i, p)| self.generate_pattern_for(p, None, slot(i)))
+            .collect();
+        parts.join(", ")
     }
 
     /// When `variant` is an unqualified enum variant matching `scrutinee_ty`, emit `Enum::Variant`.
@@ -201,20 +226,28 @@ impl<'ast> CodeGenerator<'ast> {
         Some(first.clone())
     }
 
+    /// The path a pattern names `variant` by. Of an enum the file knows by its variants alone (`use shapes::Round::*`
+    /// without `Round` itself) the enum's name is not in scope, and the variant's is.
     fn qualify_enum_variant_path(&self, variant: &str, scrutinee_ty: Option<&Type>) -> String {
+        let path = self.enum_variant_path(variant, scrutinee_ty);
+        let enum_name = path.strip_suffix(variant).and_then(|p| p.strip_suffix("::")).unwrap_or("");
+        let opened = |glob: &String| glob.rsplit("::").next() == Some(enum_name);
+        if !variant.contains("::") && !self.imported_fn_names.contains_key(enum_name) && self.glob_paths.iter().any(opened) {
+            return variant.to_string();
+        }
+        path
+    }
+
+    fn enum_variant_path(&self, variant: &str, scrutinee_ty: Option<&Type>) -> String {
         if variant.contains("::") {
-            return variant.to_string();
+            return self.spell_std_item(variant);
         }
-        // Only PascalCase identifiers are candidate unit/enum variants (not bindings).
-        // SCREAMING_SNAKE consts (`TAG_NULL`) are not enum variants — leave unqualified.
-        let mut chars = variant.chars();
-        let Some(first) = chars.next() else {
-            return variant.to_string();
-        };
-        if !first.is_ascii_uppercase() {
-            return variant.to_string();
-        }
-        if variant.contains('_') && variant.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
+        // Only capitalized identifiers are candidate unit/enum variants (not bindings).
+        if !variant
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_uppercase())
+        {
             return variant.to_string();
         }
         let Some(ty) = scrutinee_ty else {

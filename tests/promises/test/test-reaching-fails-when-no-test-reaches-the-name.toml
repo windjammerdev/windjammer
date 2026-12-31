@@ -1,0 +1,7 @@
+[[case]]
+name = "test --reaching fails when no test reaches the name"
+polarity = "negative"
+files = { "t/x_test.wj" = "fn helper() -> int {\n    1\n}\n\n@test\nfn test_one() {\n    assert_eq(helper(), 1)\n}\n" }
+args = ["test", "--interpret", "--reaching", "nowhere", "{w}/t"]
+exit = 1
+output_has = ["none of the 1 discovered test(s) reaches \"nowhere\""]

@@ -1,0 +1,29 @@
+[[case]]
+name = "lint finds .as_str() and escaped dollars in code only, whatever text surrounds them"
+polarity = "positive"
+args = ["lint", "text.wj"]
+stdout_has = [
+    "text.wj:2:79", "text.wj:10:20", "text.wj:11:19", "text.wj:12:20",
+    "text.wj:4:32", "text.wj:8:56", "text.wj:13:17",
+    "0 error(s), 7 warning(s) found",
+]
+
+[case.files]
+"text.wj" = '''
+// s.as_str() and "$${a}" in a line comment
+/* s.as_str() * "$${a}" / one more s.as_str() */ fn half(s: string) -> int { s.as_str().len() }
+fn price(s: string, c: bool) -> int {
+    let quoted = "\" .as_str() $${s}"
+    let lone = "$5 }"
+    let open = "{"
+    let call = "${pick(".as_str()", "$${x}")}"
+    let nested = "${if c { "a" } else { ".as_str()" }} $${s}"
+    let marks = ['"', '\'', '\\', '\n','"']
+    let chars = 'x'.as_str().len()
+    let last = '"'.as_str().len()
+    let d = 100 / s.as_str().len()
+    let e = "$$ $${s} $$${s}"
+    d
+}
+fn pick(a: string, b: string) -> string { a + b }
+// the file ends inside a comment: s.as_str()'''

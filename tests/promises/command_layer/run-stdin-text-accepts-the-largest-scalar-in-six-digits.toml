@@ -1,0 +1,6 @@
+[[case]]
+name = "run --stdin-text accepts the largest scalar in six digits"
+polarity = "positive"
+files = { "m.wj" = "use std::io\nfn main() {\n    let l = io::read_line().unwrap_or(\"none\")\n    println(\"got ${l}\")\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "\\u{10FFFF}", "m.wj"]
+stdout_has = ["got \U0010FFFF"]

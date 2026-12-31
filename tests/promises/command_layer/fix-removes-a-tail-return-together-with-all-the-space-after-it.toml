@@ -1,0 +1,8 @@
+[[case]]
+name = "fix removes a tail return together with all the space after it"
+polarity = "positive"
+files = { "r.wj" = "fn f(x: int) -> int {\n    return   x * 2\n}\nfn main() {\n    println(\"${f(2)}\")\n}\n" }
+args = ["fix", "r.wj"]
+file_has = { "r.wj" = "{\n    x * 2\n}" }
+
+# --- wj add ----------------------------------------------------------------------------------------------------------

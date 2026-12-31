@@ -1,0 +1,7 @@
+[[case]]
+name = "test --reaching runs only the tests that reach a definition"
+polarity = "positive"
+files = { "t/shapes_test.wj" = "trait Shape {\n    fn area(self) -> int\n}\n\nstruct Square {\n    side: int,\n}\n\nimpl Shape for Square {\n    fn area(self) -> int {\n        self.side * self.side\n    }\n}\n\nconst SCALE: int = 3\n\nfn total(s: Square) -> int {\n    s.area()\n}\n\n@test\nfn test_area() {\n    assert_eq(total(Square { side: 2 }), 4)\n}\n\n@test\nfn test_scale() {\n    assert_eq(SCALE, 3)\n}\n" }
+args = ["test", "--interpret", "--reaching", "Square::area", "{w}/t"]
+stdout_has = ["test_area ... ok", "1 passed; 0 failed"]
+output_lacks = ["test_scale"]

@@ -1,0 +1,10 @@
+[[case]]
+name = "agent mode says how many lines and bytes it left out"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    for i in 1..=12 {\n        println(\"line ${i}\")\n    }\n}\n" }
+env = { WJ_AGENT = "1", WJ_MAX_OUTPUT = "6" }
+args = ["run", "--interpret", "m.wj"]
+stdout_has = ["line 3\n[wj: 6 line(s), 42 byte(s) of output omitted (WJ_MAX_OUTPUT=6)]\nline 10\nline 11\nline 12\n"]
+output_lacks = ["line 4", "line 9"]
+
+# --- wj mcp bind -----------------------------------------------------------------------------------------------------

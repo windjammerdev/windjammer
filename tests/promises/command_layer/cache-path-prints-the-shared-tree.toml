@@ -1,0 +1,6 @@
+[[case]]
+name = "cache path prints the shared tree"
+polarity = "positive"
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "path"]
+stdout_has = ["{w}/cache/cargo-target/shared"]

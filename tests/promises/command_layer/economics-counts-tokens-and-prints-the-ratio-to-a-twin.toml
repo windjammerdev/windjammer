@@ -1,0 +1,6 @@
+[[case]]
+name = "economics counts tokens and prints the ratio to a twin"
+polarity = "positive"
+files = { "a.wj" = "fn main() {\r\n\tlet a_1 = \"x \\\" y\"\n}", "a.rs" = "fn main() {\n    let s = String::new();\n    let t = &s;\n    take(&&t);\n}\n" }
+args = ["economics", "a.wj", "--twin", "a.rs"]
+stdout_has = ["lines          3   twin      5   ratio 0.60", "tokens        10   twin     29   ratio 0.34", "ceremony       0   twin      1   ratio 0.00"]

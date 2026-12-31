@@ -1,0 +1,7 @@
+[[case]]
+name = "run --stdin-text refuses empty braces"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--stdin-text", "\\u{}", "m.wj"]
+exit = 2
+stderr_has = ["holds one to six hex digits"]

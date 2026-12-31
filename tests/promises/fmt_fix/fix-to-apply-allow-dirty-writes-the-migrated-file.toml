@@ -1,0 +1,7 @@
+[[case]]
+name = "fix --to --apply --allow-dirty writes the migrated file"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    for i in (0..3).reversed() {\n        println(\"${i}\")\n    }\n}\n" }
+args = ["fix", "--to", "0.50.0", "--from", "0.49.0", "--apply", "--allow-dirty", "{w}/m.wj"]
+output_has = ["migrated", "1 rewrite(s)"]
+file_has = { "m.wj" = "(0..3).rev()" }

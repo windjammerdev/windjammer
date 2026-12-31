@@ -1,0 +1,7 @@
+[[case]]
+name = "new refuses a name with a space and suggests a valid one"
+polarity = "negative"
+args = ["new", "my app"]
+exit = 1
+stderr_has = ["Invalid project name 'my app'", "(try `wj new my-app`)"]
+absent = ["my app", "my-app"]
