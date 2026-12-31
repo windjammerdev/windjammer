@@ -18,6 +18,12 @@ pub struct ExprId {
     /// Optional source location for debugging (may be duplicate within file)
     pub line: usize,
     pub col: usize,
+    /// How many expressions nested in this one end at the same token (0 for a leaf). A node and its trailing
+    /// operand share `line` and `col`; with `depth` the three name one node. The float inference keeps 0.
+    pub depth: usize,
+    /// The node is located at its own first token (a literal, a `spawn`/`async`/`select`/`scope` form), not at the
+    /// token after it, so it never shares a node located just before it. The float inference keeps `false`.
+    pub at_own_token: bool,
 }
 
 /// Float type (f32 or f64)
@@ -89,8 +95,12 @@ pub struct FloatInference {
     imported_type_registry_keys: HashMap<String, String>,
     /// `pub use` per module path — populated by library build pre-pass for glob imports.
     module_re_exports: HashMap<String, HashMap<String, String>>,
-    /// Type alias registry: alias_name → resolved Type
-    type_aliases: HashMap<String, Type>,
+    /// Type alias registry: module-qualified path (`units::Meters`) → (generic params, target). Expanded by the
+    /// shared, depth-bounded `expand_aliases` (the same resolver the constraint solver uses).
+    type_aliases: HashMap<String, (Vec<String>, Type)>,
+    /// The aliases the `use` items of the file being walked bind (glob imports included): bare name → `type_aliases`
+    /// key (`struct_field_registry::use_import_keys`), the scope a written alias path resolves in.
+    alias_imports: HashMap<String, String>,
 }
 
 impl Default for FloatInference {
@@ -126,6 +136,7 @@ impl FloatInference {
             file_name_to_id: HashMap::new(),
             next_file_id: 1,
             type_aliases: HashMap::new(),
+            alias_imports: HashMap::new(),
         };
         inference.register_stdlib_signatures();
         inference
@@ -316,6 +327,11 @@ impl FloatInference {
                 self.set_current_file(loc.file.to_string_lossy().to_string());
             }
         }
+        self.alias_imports = struct_field_registry::use_import_keys(
+            &program.items,
+            &self.current_file_module_path,
+            &self.type_aliases,
+        );
         for item in program.items.iter() {
             self.collect_item_constraints(item);
         }
@@ -347,6 +363,12 @@ impl FloatInference {
     /// Clear cross-file import registry before a multi-file inference pass.
     pub fn reset_imported_type_registry(&mut self) {
         self.imported_type_registry_keys.clear();
+    }
+
+    /// Register the constants of the other files of the crate (read from their parsed programs), so a name a file
+    /// imports from a sibling module has its declared type.
+    pub fn extend_const_types(&mut self, table: &crate::type_inference::const_table::ConstTable) {
+        self.const_types.extend(table.clone());
     }
 
     /// Main entry point: Infer float types for a program
@@ -548,6 +570,8 @@ mod hashmap_match_float_tests {
                 file_id: 2,
                 line: 37,
                 col: 9,
+                depth: 0,
+                at_own_token: false,
             },
             FloatType::F32,
         );
@@ -577,6 +601,8 @@ mod hashmap_match_float_tests {
                 file_id: 3,
                 line: 37,
                 col: 9,
+                depth: 0,
+                at_own_token: false,
             },
             FloatType::F32,
         );

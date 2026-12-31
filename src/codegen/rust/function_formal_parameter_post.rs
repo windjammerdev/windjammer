@@ -85,22 +85,11 @@ impl<'ast> CodeGenerator<'ast> {
         if !self.in_trait_impl {
             return raw;
         }
-        let Some(tr) = self
-            .current_trait_impl_name
-            .as_deref()
-            .map(|t| t.rsplit("::").next().unwrap_or(t).to_string())
-        else {
+        let Some(tr) = self.implemented_builtin() else {
             return raw;
         };
-        let std_trait = matches!(
-            tr.as_str(),
-            "Iterator" | "DoubleEndedIterator" | "Write" | "Read" | "Hasher" | "Extend" | "Drop"
-                | "AddAssign" | "SubAssign" | "MulAssign" | "DivAssign" | "IndexMut" | "DerefMut"
-        ) && !self.analyzed_trait_methods.contains_key(&tr);
-        let always_mut = matches!(
-            (tr.as_str(), func.name.as_str()),
-            ("Iterator", "next") | ("DoubleEndedIterator", "next_back")
-        );
+        let std_trait = tr.may_write_receiver() && self.implemented_trait_methods().is_none();
+        let always_mut = tr.advancing_method() == Some(func.name.as_str());
         if !std_trait || !(always_mut || self.function_modifies_self(&analyzed.decl)) {
             return raw;
         }
@@ -116,9 +105,9 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// `impl PartialEq/PartialOrd/Ord for T`: every non-self formal is `&Self` in the std trait.
     pub(super) fn std_comparison_formal_type(&self, type_str: String) -> String {
-        let std_comparison_trait = self.current_trait_impl_name.as_deref().is_some_and(|t| {
-            matches!(t.rsplit("::").next().unwrap_or(t), "PartialEq" | "PartialOrd" | "Ord")
-        });
+        let std_comparison_trait = self
+            .implemented_builtin()
+            .is_some_and(|t| t.compares_by_reference());
         if std_comparison_trait && !type_str.starts_with('&') {
             format!("&{type_str}")
         } else {

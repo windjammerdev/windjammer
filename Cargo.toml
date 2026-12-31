@@ -6,6 +6,7 @@ members = [
     "crates/windjammer-runtime",
     "crates/wj-gpu-runtime",
     "crates/wj-gpu-worker",
+    "crates/wj-float",
     "crates/wj-lane-kernel",
 ]
 
@@ -41,13 +42,26 @@ include = [
     "agent_index/**/*",
     # the `wj docs` index sources the build embeds (build.rs, embed_docs_sources)
     "docs/agent/*.md",
+    # embedded by src/error_catalog.rs (include_str!); cargo package fails without it
+    "docs/error_catalog_style.css",
     # embedded by src/cli/agent_files.rs (include_str!)
     "docs/agent/templates/AGENTS.md",
     "docs/agent/claude-skill/SKILL.md",
     "examples/verified/*.wj",
     "templates/**/*",
+    # wj-docs (default `cli` build) pulls these in through #[path] modules
+    "tools/docs_truth/**/*",
+    "tests/common/arch_scan.rs",
+    "tests/common/plain_paths.rs",
+    "tests/effects/durable_vectors.json",
+    # release migration rules (`wj fix --to`, src/stdlib_surface/migrations.rs embeds them)
+    "migrations/*.wj",
+    # embedded by the rule-file golden test in src/migrations/removed_names.rs (include_str!)
+    "tests/fixtures/removed_names/*.wj",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
+    # the build script and every module it `#[path]`s; without it OUT_DIR is unset and the lib fails to compile
+    "build.rs",
     "build_support/**/*",
     "Cargo.toml",
     "Cargo.lock",
@@ -115,7 +129,7 @@ skip_fixtures = []
 clap = { version = "4.5", features = ["derive", "env"] }
 toml = "0.8"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 serde_path_to_error = "0.1"
 # The stdlib signature registry's stored runtime layer (analyzer/signature_registry/snapshot.rs): binary, so a
 # process loads it without parsing JSON (ADR-0038 P2)
@@ -185,7 +199,7 @@ tempfile = "3.0"
 assert_cmd = "2.0"
 criterion = "0.5"
 naga = { version = "22.1.0", default-features = false, features = ["wgsl-in"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 wj-gpu-worker = { path = "crates/wj-gpu-worker", version = "0.50.0" }
 
 [[example]]
@@ -464,11 +478,17 @@ path = "tests/effects_compiled_test.rs"
 name = "caps_internal"
 path = "tests/caps_internal_test.rs"
 
-# Reads decide on the open file; checked-only names are stale for at most the TTL (stress against a swapped link)
+# Reads and writes decide on the open file or directory (stress against a swapped link)
 #   cargo test --release --test effects_fd_verify
 [[test]]
 name = "effects_fd_verify"
 path = "tests/effects_fd_verify_test.rs"
+
+# Checked-only names are stale for at most the decision cache's TTL, on a clock the test moves (its own copy: see the file)
+#   cargo test --release --test effects_decision_ttl
+[[test]]
+name = "effects_decision_ttl"
+path = "tests/effects_decision_ttl_test.rs"
 
 # Every OS-touching runtime function reaches a capability check (ADR-0021)
 #   cargo test --release --test effects_runtime_audit
@@ -558,6 +578,18 @@ required-features = ["cli"]
 [[test]]
 name = "lone_main_sibling_modules"
 path = "tests/lone_main_sibling_modules_test.rs"
+required-features = ["cli"]
+
+# The in-process build generator agrees with the child `wj build` over the corpora (ADR-0033): cargo test --test prediction_parity
+[[test]]
+name = "prediction_parity"
+path = "tests/prediction_parity_test.rs"
+required-features = ["cli"]
+
+# Mixed integer widths predicted from the generated Rust (WJ0003): cargo test --test width_prediction
+[[test]]
+name = "width_prediction"
+path = "tests/width_prediction_test.rs"
 required-features = ["cli"]
 
 # Docs truth also runs standalone: cargo test --release --test docs_truth
@@ -683,6 +715,11 @@ opt-level = 3
 name = "build_speed_gate"
 path = "tests/build_speed_gate.rs"
 
+# Warm edit-run loop of a 24-file program within readiness R4's 1.0 s: cargo test --release --test interpreter_warm_loop
+[[test]]
+name = "interpreter_warm_loop"
+path = "tests/interpreter_warm_loop_test.rs"
+
 # Build memory meter (shrink-only ratchet) and output identity vs a baseline wj: cargo test --release --test library_build_memory
 [[test]]
 name = "library_build_memory"
@@ -795,15 +832,40 @@ path = "tests/location_cache_differential_test.rs"
 name = "hoist_traps"
 path = "tests/hoist_traps_test.rs"
 
+# t-a708f5: the runtime io free functions in the interpreter (cargo test --test std_io_names)
+[[test]]
+name = "std_io_names"
+path = "tests/interpreter_std_io_names_test.rs"
+
+# t-a708f5: the io free functions give the compiled build's output (cargo test --test std_io_names_compiled_parity)
+[[test]]
+name = "std_io_names_compiled_parity"
+path = "tests/bug_std_io_names_compiled_parity_test.rs"
+
 # t-96311b: the runtime sync constructors and lock functions in the interpreter (cargo test --test std_sync_names)
 [[test]]
 name = "std_sync_names"
 path = "tests/interpreter_std_sync_names_test.rs"
 
+# Every checking command installs the shared stores through one entry point; a changed build key is a cold run: cargo test --release --test shared_caches
+[[test]]
+name = "shared_caches"
+path = "tests/shared_caches_test.rs"
+
+# the builtin-constant path cache keeps module scoping (cargo test --test interpreter_const_path_cache)
+[[test]]
+name = "interpreter_const_path_cache"
+path = "tests/interpreter_const_path_cache_test.rs"
+
 # t-7e6a12: http::post_json and http::parse_query_string in the interpreter (cargo test --test std_http_names)
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# t-278184: a path into the own package that nothing declares, in both engines (cargo test --test crate_path_manifest)
+[[test]]
+name = "crate_path_manifest"
+path = "tests/interpreter_crate_path_manifest_test.rs"
 
 # A library that globs a dependency's module names its types through the glob, and builds and runs: cargo test --test library_dependency_glob
 [[test]]
@@ -811,10 +873,21 @@ name = "library_dependency_glob"
 path = "tests/library_dependency_glob_test.rs"
 required-features = ["cli"]
 
+# Every tracked text file resolves to eol=lf (Windows CRLF checkouts broke byte-exact asserts):
+#   cargo test --test gitattributes_fixture_eol
+[[test]]
+name = "gitattributes_fixture_eol"
+path = "tests/gitattributes_fixture_eol_test.rs"
+
 # `wj test --interpret` uses the manifest directory as the working directory: cargo test --test interp_test_cwd_semantics
 [[test]]
 name = "interp_test_cwd_semantics"
 path = "tests/interp_test_cwd_semantics_test.rs"
+
+# An unresolved use into the package's own crate or a dependency is WJ0006 in the interpreter (cargo test --test interp_unresolved_pkg_use_test)
+[[test]]
+name = "interp_unresolved_pkg_use_test"
+path = "tests/interp_unresolved_pkg_use_test.rs"
 
 # Heap allocations per interpreted call (a counting global allocator, so it cannot be a module of `all`, which already
 # has one; `tests/common/` is not discovered): cargo test --release --test call_allocs

@@ -224,7 +224,7 @@ fn register_scanned_runtime_signature(
         registry.add_function(sig.name.clone(), sig.clone());
         glob_reexports::register_glob_reexport(registry, module_name, &sig, &method_name, mark_sanitizer);
         // Mirror import aliases: `csv_mod` / `regex_mod` → WJ short names `csv` / `regex`.
-        if let Some(short) = module_name.strip_suffix("_mod") {
+        if let Some(short) = registry.wj_module_name(module_name) {
             let mut aliased = sig.clone();
             aliased.name = format!("{short}::{method_name}");
             if mark_sanitizer {

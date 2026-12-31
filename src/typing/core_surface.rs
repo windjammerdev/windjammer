@@ -432,6 +432,12 @@ impl CoreSurface {
         (!e.is_static).then_some(e.changes_receiver)
     }
 
+    /// Whether the row `method` of trait `type_name` is declared `&mut self`.
+    pub fn is_declared_mut_self(&self, type_name: &str, method: &str) -> bool {
+        self.get(type_name, method)
+            .is_some_and(|e| e.changes_receiver)
+    }
+
     /// Whether `receiver.method(..)` is an iterator method called directly on a sequence: it iterates the sequence
     /// by reference (`v.any(f)` is `v.iter().any(f)`), so the sequence itself is read, not changed, whatever the
     /// iterator method's own `&mut self` says.
@@ -505,6 +511,16 @@ impl CoreSurface {
             params: params.iter().map(|p| substitute(p, &names, &args)).collect(),
             ret: ret.map(|r| substitute(&r, &names, &args)),
         })
+    }
+}
+
+impl CoreSurface {
+    /// The parameters of a keyed method that a sequence takes from Rust's std and only the lowering rows declare
+    /// (`sort_by_key`, `min_by_key`, `max_by_key`), with the receiver's element: what a closure given to it is called with.
+    pub fn keyed_method_params(&self, receiver: &Type, method: &str) -> Option<Vec<Type>> {
+        let (name, element) = head(receiver)?;
+        let entry = is_element_container(name).then(|| self.get("Enumerable", method)).flatten()?;
+        Some(entry.params.iter().map(|p| substitute(p, &entry.type_generics, &element)).collect())
     }
 }
 

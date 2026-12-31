@@ -1,0 +1,28 @@
+// A function brought in by `use` that shares its name with a struct, in a program that declares that struct name
+// twice: the walker looks the name up by its type key, and the compiled call must do the same.
+mod a {
+    pub struct Point { pub x: int }
+    pub fn Point(n: int) -> int { n * 7 }
+}
+
+mod b {
+    pub struct Point { pub y: int }
+}
+
+mod k {
+    use crate::a::Point
+
+    pub fn go(n: int) -> int { Point(n) }
+}
+
+fn main() {
+    let q = b::Point { y: 2 }
+    println("start ${q.y}")
+    let mut s = 0
+    let mut i = 0
+    while i < 30 {
+        s += k::go(i)
+        i += 1
+    }
+    println("${s}")
+}
