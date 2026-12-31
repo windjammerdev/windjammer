@@ -3,6 +3,8 @@
 use super::{FunctionSignature, SignatureRegistry};
 use std::collections::HashMap;
 
+mod call_links;
+
 /// Every declaration of a key that two impls of one type share with different formals (`impl Mul<f32> for V` and
 /// `impl Mul<V> for V` both define `V::mul`): `signatures` holds the last, this holds all, so a call is resolved by
 /// its arguments' types. Not part of the metadata snapshot: a dependency's overloads fall back to the last one.
@@ -210,17 +212,23 @@ impl FunctionSignature {
 pub(super) struct DependencyFacts {
     pub(super) serde: std::collections::BTreeMap<String, bool>,
     /// Per dependency crate (its alias): every type name it declares, when its metadata publishes the list.
-    pub(super) declared_types: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub(super) declared_types:
+        std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     pub(super) extension_traits: std::collections::BTreeSet<String>,
 }
 
 impl DependencyFacts {
     pub(super) fn merge_from(&mut self, other: &DependencyFacts) {
-        self.serde.extend(other.serde.iter().map(|(k, v)| (k.clone(), *v)));
+        self.serde
+            .extend(other.serde.iter().map(|(k, v)| (k.clone(), *v)));
         for (krate, names) in &other.declared_types {
-            self.declared_types.entry(krate.clone()).or_default().extend(names.iter().cloned());
+            self.declared_types
+                .entry(krate.clone())
+                .or_default()
+                .extend(names.iter().cloned());
         }
-        self.extension_traits.extend(other.extension_traits.iter().cloned());
+        self.extension_traits
+            .extend(other.extension_traits.iter().cloned());
     }
 }
 
@@ -239,13 +247,20 @@ impl SignatureRegistry {
 
     /// Record every type name the dependency crate `krate` declares (its published `declared_types`).
     pub fn record_dependency_declared_types(&mut self, krate: &str, names: &[String]) {
-        self.dependency.declared_types.entry(krate.to_string()).or_default().extend(names.iter().cloned());
+        self.dependency
+            .declared_types
+            .entry(krate.to_string())
+            .or_default()
+            .extend(names.iter().cloned());
     }
 
     /// Does the dependency crate `krate` declare the type `name`? `None` when its metadata publishes no type list.
     pub fn dependency_declares_type(&self, krate: &str, name: &str) -> Option<bool> {
         let mut listed = false;
-        for names in self.layers().filter_map(|reg| reg.dependency.declared_types.get(krate)) {
+        for names in self
+            .layers()
+            .filter_map(|reg| reg.dependency.declared_types.get(krate))
+        {
             listed = true;
             if names.contains(name) {
                 return Some(true);
@@ -277,6 +292,22 @@ impl SignatureRegistry {
             self.impl_method_traits.insert(key.clone(), t.split('<').next().unwrap_or(t).to_string());
         }
         self.trait_impl_method_keys.insert(key);
+    }
+
+    /// Registers `func` of an inherent impl `block` (`impl Type { fn method }`) under `Type::method`, and records that
+    /// declaration: [`Self::is_inherent_method_key`] then knows `Type::method` names a member of `Type`, not a free
+    /// function of a module called `Type`.
+    pub fn add_inherent_method(
+        &mut self,
+        block: &crate::parser::ImplBlock<'_>,
+        func: &crate::parser::FunctionDecl<'_>,
+        sig: FunctionSignature,
+    ) {
+        let (type_name, method) = (&block.type_name, &func.name);
+        let base = type_name.split('<').next().unwrap_or(type_name);
+        self.inherent_method_keys
+            .insert(format!("{base}::{method}"));
+        self.add_function(format!("{type_name}::{method}"), sig);
     }
 
     /// The trait an impl method `Type::method` implements, as its `impl Trait for Type` declares it.

@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod arena;
+mod core_value;
 mod test_api;
 pub(crate) mod channel;
 mod enumerable;
@@ -29,7 +30,6 @@ mod std_data;
 mod std_extra;
 mod std_fns;
 pub(crate) mod std_proc;
-mod std_legacy;
 mod std_runtime_gaps;
 mod test_assert;
 pub mod std_http;
@@ -45,6 +45,11 @@ pub(crate) mod sync;
 pub(crate) mod thread;
 pub(crate) mod time;
 mod text;
+mod type_path;
+
+// `std::async` and `std::compute`; what `std/` declares and only a compiled program runs
+mod std_async;
+mod std_refused;
 
 pub use seq::collect_into;
 pub use std_fns::assoc_numeric;
@@ -127,6 +132,24 @@ impl Kind {
     }
 }
 
+/// What a value of a registered type is, so that `Type::m(x)` checks `x` and finds `m` by the type the path names
+/// (`type_path.rs`). Declared where the type is registered, never read off the spelling of its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// A core value with the methods of its kind (`String` is `Kind::Str`).
+    Kind(Kind),
+    /// A cell of this kind (`Mutex`, `AtomicUsize`), with the methods of `Kind::Cell`.
+    Cell(CellKind),
+    /// `Weak<T>`.
+    Weak,
+    /// `Box<T>`: the value it holds, with nothing around it.
+    Box,
+    /// `Rc<T>` / `Arc<T>`: a shared slot.
+    Shared,
+    /// A host object: its values report this name, and its methods are registered under it (`Registry::native`).
+    Native(&'static str),
+}
+
 pub type PureFn = fn(&mut Interpreter, &Value, Vec<Value>) -> R;
 pub type MutFn = fn(&mut Interpreter, &mut Value, Vec<Value>) -> R;
 pub type PlaceFn = fn(&mut Interpreter, Place, Vec<Value>) -> R;
@@ -163,6 +186,8 @@ pub struct Registry {
     struct_fields: HashMap<&'static str, &'static [&'static str]>,
     mutating: HashSet<&'static str>,
     natives: HashMap<&'static str, HashMap<&'static str, PureFn>>,
+    /// The [`Shape`] of each registered type that declares one ([`Self::shape`]).
+    shapes: HashMap<&'static str, Shape>,
 }
 
 impl Registry {
@@ -186,7 +211,8 @@ impl Registry {
         std_data::register(&mut r);
         std_proc::register(&mut r);
         std_runtime_gaps::register(&mut r);
-        std_legacy::register(&mut r);
+        std_async::register(&mut r);
+        std_refused::register(&mut r);
         std_extra::register(&mut r);
         std_http::register(&mut r);
         std_http_server::register(&mut r);
@@ -238,6 +264,18 @@ impl Registry {
     }
     pub fn type_name(&mut self, name: &'static str) {
         self.types.insert(name);
+    }
+    /// Declare what a value of the registered type `name` is.
+    pub fn shape(&mut self, name: &'static str, shape: Shape) {
+        self.shapes.insert(name, shape);
+    }
+    /// The [`Shape`] declared for `name`; a host type whose methods are registered under its name is
+    /// [`Shape::Native`] of that name.
+    pub fn shape_of(&self, name: &str) -> Option<Shape> {
+        self.shapes
+            .get(name)
+            .copied()
+            .or_else(|| self.natives.get_key_value(name).map(|(k, _)| Shape::Native(k)))
     }
 
     /// The registered type a std path names (`std::json::Value` is `json::Value`), found as functions are: by the longest

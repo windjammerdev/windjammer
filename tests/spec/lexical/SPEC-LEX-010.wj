@@ -1,5 +1,8 @@
 // spec: SPEC-LEX-010
-// expect: aqb
+// mode: parse-error
+// oracle: check
+// expect-error: unknown escape `\q` in a string
 fn main() {
     println("a\qb")
+//~@15+2 ERROR WJ0012 unknown escape `\q` in a string
 }

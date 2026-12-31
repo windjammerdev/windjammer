@@ -20,3 +20,6 @@ mod receiver_method_args;
 mod registry_refresh_from_formals;
 mod runtime_forwarding;
 mod text_formal_callees;
+
+#[cfg(test)]
+mod declared_callee_tests;

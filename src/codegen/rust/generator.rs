@@ -17,6 +17,7 @@ mod forwarder_coercion;
 mod global_signature_lookup;
 mod if_condition_coercion;
 mod method_signature_lookup;
+pub(crate) mod package_scope;
 mod param_ownership;
 mod path_qualification;
 mod reference_bindings;
@@ -53,12 +54,12 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_hashmap_import: bool, // Auto-detect HashMap usage
     pub(crate) needs_hashset_import: bool, // Auto-detect HashSet usage
     pub(crate) uses_enumerable: bool, // ADR-0018: a surface call needs the inlined `mod wj_enumerable`
+    pub(crate) uses_float_sum: bool, // `sum()` lowered to `wj_sum`: needs the inlined `mod wj_float_sum`
     pub(crate) target: CompilationTarget,
     pub(crate) is_module: bool, // true if generating code for a reusable module (not main file)
     pub(crate) current_output_file: std::path::PathBuf, // Path to the Rust file being generated
     pub(crate) current_wj_file: std::path::PathBuf, // Path to the Windjammer file being compiled
     pub(crate) inferred_bounds: std::collections::HashMap<String, crate::inference::InferredBounds>,
-    pub(crate) needs_trait_imports: std::collections::HashSet<String>, // Tracks which traits need imports
     pub(crate) bound_aliases: std::collections::HashMap<String, Vec<String>>, // bound Name = Trait + Trait
     // PHASE 3 OPTIMIZATION: Track struct mapping optimizations
     pub(crate) struct_mapping_hints:
@@ -190,8 +191,13 @@ pub struct CodeGenerator<'ast> {
     pub(crate) explicit_wj_int_annotated_locals: std::collections::HashSet<String>,
     /// Module-level `const NAME: string = "…"` identifiers (lower to `&'static str` in Rust).
     pub(crate) module_string_consts: std::collections::HashSet<String>,
+    /// Stdlib `const string` names a caller scanned once and shares (`wj check` session); `None`: `generate_program` scans.
+    pub(crate) shared_stdlib_string_consts:
+        Option<std::sync::Arc<std::collections::HashSet<String>>>,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
+    /// Module constants with a declared list type, emitted as `LazyLock` statics (read via `.clone()`).
+    pub(crate) lazy_static_consts: std::collections::HashSet<String>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
     pub(crate) loop_body_depth: u32,
     // UNUSED LET BINDINGS: Track let bindings whose variable is never used after declaration.
@@ -366,6 +372,10 @@ pub struct CodeGenerator<'ast> {
     pub(crate) module_source_root: Option<std::path::PathBuf>,
     /// Maps locally defined type names to Rust module paths (multiple entries when names collide).
     pub(crate) type_defining_modules: std::collections::HashMap<String, Vec<Vec<String>>>,
+    /// Multipass: each module's public type namespace (module key -> bound name -> declaring key), what a glob
+    /// `use crate::a::*` binds, `pub use` re-exports followed (`collect_module_type_exports`).
+    pub(crate) module_type_exports:
+        std::sync::Arc<std::collections::HashMap<String, std::collections::HashMap<String, String>>>,
     /// `(parent_module, symbol)` → child module segment defining that symbol (multipass FFI layout).
     pub(crate) extern_submodule_qualifiers: std::collections::HashMap<(String, String), String>,
     /// Import alias names (`use std::collections::HashMap as Map` → "Map"): stdlib type mappings never override them.
@@ -375,9 +385,12 @@ pub struct CodeGenerator<'ast> {
     pub(crate) module_alias_map: std::collections::HashMap<String, String>,
     /// Function import alias → fully qualified path (`use dep::fn as alias`).
     pub(crate) import_fn_alias_map: std::collections::HashMap<String, String>,
+    /// What the program's `use std::.. as ..` lines call the std items that the program text names by their full path.
+    pub(crate) std_item_names: crate::codegen::rust::std_item_names::StdItemNames,
     /// Names `use` brings in as constants (`use std::f32::consts::PI`): a receiver of this name is a value, not a type.
     pub(crate) imported_const_names: std::collections::HashSet<String>,
     pub(crate) imported_fn_names: std::collections::HashMap<String, String>, // `use crate::ops::double`: bare name -> the path it names
+    pub(crate) glob_paths: Vec<String>, // `use crate::shapes::Round::*`: the path it imports everything from
     /// Names imported via `use std::strings` (etc.) that map to windjammer_runtime modules.
     /// Used to emit `module::fn` instead of `module.fn` for free functions.
     pub(crate) runtime_std_module_imports: std::collections::HashSet<String>,
@@ -398,6 +411,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_module_path: Vec<String>,
     /// Callee expression address -> resolver definition path (`same_crate_callee.rs`, C3).
     pub(crate) call_targets: std::collections::HashMap<usize, String>,
+    /// Callee expression addresses that name a parameter or a local value (`same_crate_callee.rs`).
+    pub(crate) local_callees: std::collections::HashSet<usize>,
     /// Methods whose self receiver was upgraded from Borrowed to MutBorrowed
     /// during codegen (body-modification analysis). Used to update registry
     /// before writing metadata so cross-file builds see correct ownership.
@@ -420,6 +435,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) ir_module: Option<crate::ir::pipeline::IrModule>,
     /// Hard errors for boundary calls with no registry signature (fail closed — no guesses).
     pub(crate) boundary_signature_errors: std::cell::RefCell<Vec<String>>,
+    /// Numbers of a type nothing settles that a cast would have cut (NUM-UNSETTLED): `refuse_unsettled_numbers`.
+    pub(crate) unsettled_numbers: std::cell::RefCell<Vec<crate::codegen::rust::solver_widths::UnsettledNumber>>,
 }
 
 // RECURSION GUARD MACRO: Check depth before entering recursive functions
@@ -481,12 +498,12 @@ impl<'ast> CodeGenerator<'ast> {
             needs_hashmap_import: false,
             needs_hashset_import: false,
             uses_enumerable: false,
+            uses_float_sum: false,
             target,
             is_module: false,
             current_output_file: std::path::PathBuf::new(),
             current_wj_file: std::path::PathBuf::new(),
             inferred_bounds: std::collections::HashMap::new(),
-            needs_trait_imports: std::collections::HashSet::new(),
             bound_aliases: std::collections::HashMap::new(),
             struct_mapping_hints: std::collections::HashMap::new(),
             string_capacity_hints: std::collections::HashMap::new(),
@@ -541,7 +558,9 @@ impl<'ast> CodeGenerator<'ast> {
             literal_init_wj_int_loop_counters: std::collections::HashSet::new(),
             explicit_wj_int_annotated_locals: std::collections::HashSet::new(),
             module_string_consts: std::collections::HashSet::new(),
+            shared_stdlib_string_consts: None,
             module_const_types: std::collections::HashMap::new(),
+            lazy_static_consts: std::collections::HashSet::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),
             inferred_borrowed_params: std::collections::HashSet::new(),
@@ -623,12 +642,15 @@ impl<'ast> CodeGenerator<'ast> {
             module_source_root: None,
             global_signature_registry: None,
             type_defining_modules: std::collections::HashMap::new(),
+            module_type_exports: std::sync::Arc::default(),
             extern_submodule_qualifiers: std::collections::HashMap::new(),
             import_aliases: std::collections::HashSet::new(),
             module_alias_map: std::collections::HashMap::new(),
             import_fn_alias_map: std::collections::HashMap::new(),
+            std_item_names: Default::default(),
             imported_const_names: Default::default(),
             imported_fn_names: Default::default(),
+            glob_paths: Default::default(),
             runtime_std_module_imports: std::collections::HashSet::new(),
             imported_path_roots: std::collections::HashSet::new(),
             extern_function_names: extern_fn_names,
@@ -636,6 +658,7 @@ impl<'ast> CodeGenerator<'ast> {
             inline_module_names: std::collections::HashSet::new(),
             current_module_path: Vec::new(),
             call_targets: std::collections::HashMap::new(),
+            local_callees: std::collections::HashSet::new(),
             self_receiver_upgrades: std::collections::HashMap::new(),
             ir_cutover: IrCutoverConfig::production(),
             config: crate::compiler_config::CompilerConfig::default(),
@@ -644,6 +667,7 @@ impl<'ast> CodeGenerator<'ast> {
             ir_module_functions: Vec::new(),
             ir_module: None,
             boundary_signature_errors: std::cell::RefCell::new(Vec::new()),
+            unsettled_numbers: Default::default(),
         }
     }
 

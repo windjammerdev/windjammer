@@ -19,11 +19,11 @@ stderr line
    Known failures: 3
    Actual failures: 2
 
-🎉 2 test(s) now PASSING — remove from known-test-failures.txt:
+🎉 2 test(s) now PASSING — remove from known-test-failures.d:
    ✓ y::also_fixed
    ✓ z::was_broken
 
 ❌ 1 NEW failure(s) — these must be fixed:
    ✗ c::flaky
 
-To add to known failures (if intentional): append to .config/known-test-failures.txt
+To add to known failures (if intentional): append to .config/known-test-failures.d

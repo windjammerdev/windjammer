@@ -9,8 +9,9 @@ use crate::analyzer::OwnershipMode;
 use crate::ir::coercion::{compute_coercion, CoercionKind};
 use crate::ir::signature_bridge::safety_type_from_parser_type;
 use crate::ir::target_encodings::{apply_coercion, Target};
-use crate::parser::{Expression, Type};
+use crate::parser::{Expression, Statement, Type};
 
+use super::intrinsic_lowering::macro_node_intrinsic;
 use super::{string_analysis, CodeGenerator};
 
 impl<'ast> CodeGenerator<'ast> {
@@ -171,6 +172,13 @@ impl<'ast> CodeGenerator<'ast> {
     ) -> String {
         use crate::parser::{Literal, MacroDelimiter};
 
+        // Which built-in the node is; `None` for a macro of Rust's own.
+        let intrinsic = macro_node_intrinsic(name);
+        let prints = intrinsic.is_some_and(|i| i.is_print());
+        let makes_text = intrinsic.is_some_and(|i| i.makes_text());
+        let makes_list = intrinsic.is_some_and(|i| i.makes_list());
+        let is_list_literal = makes_list && matches!(delimiter, MacroDelimiter::Brackets);
+
         // Macro arguments must never have context-level string coercion applied.
         // format!("...".to_string(), ...) is invalid Rust (requires literal first arg).
         let prev_coerce = self.coerce_string_literals_to_owned;
@@ -183,43 +191,41 @@ impl<'ast> CodeGenerator<'ast> {
         // never lower `format!` to `write!(&mut __s).unwrap()` (Rust leakage).
         // Capacity hints stay recorded for a future WJ-native prealloc, not rustc `write!`.
 
-        // Special case: if this is println!/eprintln!/print!/eprint! and first arg is format!, flatten it
-        let should_flatten = (name == "println"
-            || name == "eprintln"
-            || name == "print"
-            || name == "eprint")
-            && !args.is_empty()
-            && matches!(&args[0], Expression::MacroInvocation { name: macro_name, .. } if macro_name == "format");
+        // `println!("${x}")`: the template and arguments of the text become the print's own
+        let printed_template = match args.first() {
+            Some(Expression::MacroInvocation {
+                name: inner,
+                args: inner_args,
+                ..
+            }) if prints && macro_node_intrinsic(inner).is_some_and(|i| i.makes_text()) => {
+                Some(inner_args)
+            }
+            _ => None,
+        };
 
         // The arguments of a print/format macro are values (`${if c { a } else { b }}`): their branches
         // produce the value instead of being statements ending in `;`.
-        let args_are_values = matches!(name, "println" | "eprintln" | "print" | "eprint" | "format");
+        let args_are_values = prints || makes_text;
         let prev_expression_ctx = self.in_expression_context;
         if args_are_values {
             self.in_expression_context = true;
         }
         // `[x; n]` has one element, then the count
-        let elements = if is_repeat { args.len().min(1) } else { args.len() };
-        let arg_strs: Vec<String> = if should_flatten {
-            // Flatten format! macro arguments into the print macro
-            if let Expression::MacroInvocation {
-                is_repeat: _,
-                args: format_args,
-                ..
-            } = &args[0]
-            {
-                format_args
-                    .iter()
-                    .map(|e| self.generate_expression(e))
-                    .collect()
-            } else {
-                args.iter().map(|e| self.generate_expression(e)).collect()
-            }
+        let elements = if is_repeat {
+            args.len().min(1)
+        } else {
+            args.len()
+        };
+        let arg_strs: Vec<String> = if let Some(format_args) = printed_template {
+            format_args
+                .iter()
+                .map(|e| self.generate_expression(e))
+                .collect()
         } else {
             // Special case: if this is println!/eprintln!/print!/eprint! with a single non-literal arg,
             // wrap it with "{}" to make it valid Rust: println!(var) -> println!("{}", var)
             // Also wrap format!() calls: println!(format!(...)) -> println!("{}", format!(...))
-            if (name == "println" || name == "eprintln" || name == "print" || name == "eprint")
+            if prints
                 && args.len() == 1
                 && !matches!(
                     &args[0],
@@ -230,14 +236,14 @@ impl<'ast> CodeGenerator<'ast> {
                 )
             {
                 vec!["\"{}\"".to_string(), self.generate_expression(args[0])]
-            } else if name == "format" && !args.is_empty() {
+            } else if makes_text && !args.is_empty() {
                 let mut out = Vec::with_capacity(args.len());
                 out.push(self.format_macro_template_arg(args[0]));
                 for e in args.iter().skip(1) {
                     out.push(self.generate_expression(e));
                 }
                 out
-            } else if name == "vec" && matches!(delimiter, MacroDelimiter::Brackets) {
+            } else if is_list_literal {
                 let mut out = self.generate_vec_macro_arg_strings(&args[..elements]);
                 for count in &args[elements..] {
                     out.push(self.generate_repeat_count(count));
@@ -260,7 +266,7 @@ impl<'ast> CodeGenerator<'ast> {
         // to a bare move would desync and cause E0382 on multi-use sites (notes-api
         // `qs_get("${query}", …)` twice). Interpolation yields a *fresh* owned value, so
         // owned-string Identity is upgraded to Clone (same allocation semantics as format!).
-        if name == "format" && args.len() == 2 {
+        if makes_text && args.len() == 2 {
             if let Expression::Literal {
                 value: crate::parser::Literal::String(tmpl),
                 ..
@@ -288,14 +294,20 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        if name == "thread_local" && matches!(delimiter, MacroDelimiter::Braces) && args.len() == 1
+        // `thread_local! { static A: .. }`: a macro of Rust's own whose braces hold declarations, which the parser keeps as
+        // one block. They are written as they stand, without the braces a block value has.
+        if let (None, MacroDelimiter::Braces, [Expression::Block { statements, .. }]) =
+            (intrinsic, delimiter, args)
         {
-            if let Expression::Block { statements, .. } = args[0] {
+            if statements
+                .iter()
+                .all(|s| matches!(s, Statement::Static { .. }))
+            {
                 let mut body = String::new();
                 for stmt in statements {
                     body.push_str(&self.generate_statement(stmt));
                 }
-                return format!("thread_local! {{\n{body}}}");
+                return format!("{name}! {{\n{body}}}");
             }
         }
 
@@ -314,36 +326,47 @@ impl<'ast> CodeGenerator<'ast> {
         // When context expects `Vec<string>`, each element must own as `String`:
         // string literals → `.to_string()`, ints → `.to_string()`, etc.
         // Signature/type-driven via IR `compute_coercion` (same as Vec::push).
-        let final_arg_strs: Vec<String> =
-            if name == "vec" && matches!(delimiter, MacroDelimiter::Brackets) {
-                let expected_elem = self.vec_macro_expected_element_type();
-                arg_strs
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, s)| {
-                        if let Some(ref exp_ty) = expected_elem {
-                            if idx < elements {
-                                return self.coerce_vec_macro_element(args[idx], s, exp_ty);
-                            }
+        let final_arg_strs: Vec<String> = if is_list_literal {
+            let expected_elem = self.vec_macro_expected_element_type();
+            arg_strs
+                .iter()
+                .enumerate()
+                .map(|(idx, s)| {
+                    if let Some(ref exp_ty) = expected_elem {
+                        if idx < elements {
+                            return self.coerce_vec_macro_element(args[idx], s, exp_ty);
                         }
-                        // Untyped vec!: Windjammer text elements are owned `String`s (a string literal, or a module
-                        // `const …: string`, which lowers to `&'static str`), like every other `string` value.
-                        if idx < elements
-                            && (matches!(args[idx], Expression::Literal { value: Literal::String(_), .. })
-                                || self.expression_is_static_str_value(args[idx]))
-                                && !s.ends_with(".to_string()") {
-                                    return format!("{}.to_string()", s);
-                                }
-                        s.clone()
-                    })
-                    .collect()
-            } else {
-                arg_strs
-            };
+                    }
+                    // Untyped vec!: Windjammer text elements are owned `String`s (a string literal, or a module
+                    // `const …: string`, which lowers to `&'static str`), like every other `string` value.
+                    if idx < elements
+                        && (matches!(
+                            args[idx],
+                            Expression::Literal {
+                                value: Literal::String(_),
+                                ..
+                            }
+                        ) || self.expression_is_static_str_value(args[idx]))
+                        && !s.ends_with(".to_string()")
+                    {
+                        return format!("{}.to_string()", s);
+                    }
+                    s.clone()
+                })
+                .collect()
+        } else {
+            arg_strs
+        };
 
         // CLONE-USE-AFTER-MOVE: a `vec![..]` element is consumed; a binding read again later is copied.
-        let final_arg_strs: Vec<String> = if name == "vec" && !is_repeat {
-            final_arg_strs.into_iter().zip(args.iter()).map(|(s, a)| self.copy_if_read_again_at(a, s, super::move_at_last_use::MoveSite::Element)).collect()
+        let final_arg_strs: Vec<String> = if makes_list && !is_repeat {
+            final_arg_strs
+                .into_iter()
+                .zip(args.iter())
+                .map(|(s, a)| {
+                    self.copy_if_read_again_at(a, s, super::move_at_last_use::MoveSite::Element)
+                })
+                .collect()
         } else {
             final_arg_strs
         };

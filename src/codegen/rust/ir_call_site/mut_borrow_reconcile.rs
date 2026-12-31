@@ -24,6 +24,12 @@ impl<'ast> CodeGenerator<'ast> {
         user_arg_count: Option<usize>,
         has_ownership_collision: bool,
     ) {
+        // A source `&mut place` names the place the callee writes: never peel it to an owned copy.
+        if super::call_site_coercion::is_user_mut_borrow(arg_expr)
+            && coerced.trim_start().starts_with("&mut ")
+        {
+            return;
+        }
         // Prefer defining-module codegen refresh (`emitted_rust_ref_params`) over stale
         // importer/collision stubs before any owned-formal peel (map getters).
         let mut sig = self.refreshed_call_site_sig_for_arg(registry, callee_name, arg_index, sig);
@@ -899,38 +905,13 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Pattern / `&str` formals: `"lit".to_string()` / `String::from("lit")` → `"lit"`.
         // An `extern fn` formal is an `FfiString` the call site converts to: never a `&str` to normalize.
-        let expects_str_ref = !text_sig.is_extern
-            && !self.preregistered_free_call_arg_emits_owned(callee_name, arg_index)
-            && (crate::codegen::rust::string_utilities::method_call_arg_expects_pattern_str(
-            simple,
+        let expects_str_ref = self.text_formal_expects_str_ref(
+            callee_name,
             arg_index,
-            Some(&text_sig),
+            &text_sig,
             receiver_type_name,
-            receiver_type_name.is_some_and(|rt| {
-                crate::codegen::rust::types::is_windjammer_text_type(&Type::Custom(rt.to_string()))
-                    || rt == "str"
-                    || rt.ends_with("::String")
-                    || rt.ends_with("::str")
-            }),
             registry,
-        ) || crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
-            &text_sig, text_param_idx,
-        ) || text_sig
-            .param_types
-            .get(text_param_idx)
-            .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
-            // Methods with Borrowed WJ `string` formals lower to Rust `&str`.
-            || (text_sig.has_self_receiver_slot()
-                && crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string(
-                    &text_sig, text_param_idx,
-                )
-                && matches!(
-                    text_sig.param_ownership.get(text_param_idx),
-                    Some(crate::analyzer::OwnershipMode::Borrowed)
-                ))
-            // P3.665: path-dep / import-alias demoted `&str` (notes-api `qs_get` key)
-            // when local text_sig still looks owned before metadata refresh lands.
-            || self.cross_crate_dep_arg_confirms_shared(callee_name, arg_index));
+        );
         if expects_str_ref {
             crate::codegen::rust::string_utilities::normalize_owned_string_producer_for_str_ref_param(
                 arg_expr,
@@ -1243,6 +1224,51 @@ impl<'ast> CodeGenerator<'ast> {
         );
     }
 
+    /// Whether the callee's formal for this argument is a Rust `&str` slot (a text literal there is the bare literal).
+    /// An `extern fn` formal is an `FfiString` the call site converts to: never a `&str` to normalize.
+    fn text_formal_expects_str_ref(
+        &self,
+        callee_name: &str,
+        arg_index: usize,
+        text_sig: &crate::analyzer::FunctionSignature,
+        receiver_type_name: Option<&str>,
+        registry: &SignatureRegistry,
+    ) -> bool {
+        let simple = callee_name.rsplit("::").next().unwrap_or(callee_name);
+        let text_param_idx = text_sig.arg_param_index(arg_index);
+        !text_sig.is_extern
+            && !self.preregistered_free_call_arg_emits_owned(callee_name, arg_index)
+            && (crate::codegen::rust::string_utilities::method_call_arg_expects_pattern_str(
+            simple,
+            arg_index,
+            Some(text_sig),
+            receiver_type_name,
+            receiver_type_name.is_some_and(|rt| {
+                crate::codegen::rust::types::is_windjammer_text_type(&Type::Custom(rt.to_string()))
+                    || rt == "str"
+                    || rt.ends_with("::String")
+                    || rt.ends_with("::str")
+            }),
+            registry,
+        ) || crate::ir::emission_contract::callee_emits_shared_rust_ref_param(
+            text_sig, text_param_idx,
+        ) || text_sig
+            .param_types
+            .get(text_param_idx)
+            .is_some_and(crate::codegen::rust::string_utilities::param_is_rust_str_ref)
+            // Methods with Borrowed WJ `string` formals lower to Rust `&str`.
+            || (text_sig.has_self_receiver_slot()
+                && crate::codegen::rust::call_signature_resolution::formal_is_plain_windjammer_string(
+                    text_sig, text_param_idx,
+                )
+                && matches!(
+                    text_sig.param_ownership.get(text_param_idx),
+                    Some(crate::analyzer::OwnershipMode::Borrowed)
+                ))
+            // P3.665: path-dep / import-alias demoted `&str` (notes-api `qs_get` key)
+            // when local text_sig still looks owned before metadata refresh lands.
+            || self.cross_crate_dep_arg_confirms_shared(callee_name, arg_index))
+    }
 
     pub(crate) fn peel_fn_trait_or_closure_call_arg(
         &self,

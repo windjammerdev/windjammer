@@ -808,19 +808,11 @@ impl SignatureRegistry {
     }
 
     pub fn get_signature(&self, name: &str) -> Option<&FunctionSignature> {
-        if let Some(sig) = self.signatures.get(name) {
-            return Some(sig);
-        }
-        self.global_fallback
-            .as_ref()
-            .and_then(|g| g.get_signature(name))
-    }
-
-    /// Check if a key exists in this registry's own `signatures` map (not the
-    /// fallback chain).  Used by codegen to distinguish locally-registered
-    /// signatures from those inherited through `global_fallback`.
-    pub fn has_signature_locally(&self, name: &str) -> bool {
-        self.signatures.contains_key(name)
+        let own = self.signatures.get(name);
+        own.or_else(|| match name.strip_prefix("std::") {
+            Some(std_key) => Self::std_signature(std_key),
+            None => self.global_fallback.as_ref()?.get_signature(name),
+        })
     }
 
     /// Baseline signature from `global_fallback` when a local entry shadows it.
@@ -2065,7 +2057,10 @@ mod tests {
             vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
             "layered merge must not overlay importer [true,true] over fallback mixed formals"
         );
-        assert!(!local.has_signature_locally("require_nonempty"));
+        assert!(
+            !local.signatures.contains_key("require_nonempty"),
+            "the merge must not add a local entry over the fallback"
+        );
     }
 
     #[test]
