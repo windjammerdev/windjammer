@@ -42,7 +42,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.in_explicit_clone_call = true;
             self.coerce_string_literals_to_owned = false;
         }
-        let mut obj_str = self.mut_scalar_receiver(object);
+        let mut obj_str = self.receiver_or_map_entry(object, method);
         self.coerce_string_literals_to_owned = prev_coerce;
         self.in_field_access_object = prev_field_access;
         self.in_explicit_clone_call = prev_explicit_clone;
@@ -294,22 +294,9 @@ impl<'ast> CodeGenerator<'ast> {
                                 }
                                 (other, _) => other,
                             };
-                            let enclosing_mut = self.inferred_mut_borrowed_params.contains("self");
                             match ownership {
                                 crate::analyzer::OwnershipMode::Borrowed
                                 | crate::analyzer::OwnershipMode::MutBorrowed => false,
-                                crate::analyzer::OwnershipMode::Owned if enclosing_mut => {
-                                    // Analyzer may mark mutating methods Owned (field
-                                    // move into a helper). From `&mut self`, prefer
-                                    // reborrowing `self.field` unless the method
-                                    // returns the receiver type (builder / consume).
-                                    let returns_recv_self = matches!(
-                                        sig.return_type.as_ref(),
-                                        Some(crate::parser::Type::Custom(name))
-                                            if name == &tn || name == base
-                                    );
-                                    returns_recv_self
-                                }
                                 crate::analyzer::OwnershipMode::Owned => true,
                             }
                         });

@@ -188,6 +188,7 @@ fn match_ok_binding_reuse_in_arm_block_needs_clone() {
                     ),
                     guard: None,
                     body: arm_block,
+                    end_location: None,
                 },
                 crate::parser::MatchArm {
                     pattern: Pattern::EnumVariant(
@@ -199,9 +200,11 @@ fn match_ok_binding_reuse_in_arm_block_needs_clone() {
                         value: Literal::Bool(false),
                         location: None,
                     }),
+                    end_location: None,
                 },
             ],
             location: None,
+            origin: crate::parser::MatchOrigin::Match,
         })],
     };
 
@@ -242,8 +245,10 @@ fn p3642_nested_match_scrutinee_arg_reuse_under_if_needs_clone() {
                 value: Literal::Bool(true),
                 location: None,
             }),
+            end_location: None,
         }],
         location: None,
+        origin: crate::parser::MatchOrigin::Match,
     });
     let middle_match = test_alloc_stmt(Statement::Match {
         value: test_alloc_expr(Expression::Call {
@@ -265,8 +270,10 @@ fn p3642_nested_match_scrutinee_arg_reuse_under_if_needs_clone() {
                 location: None,
                 is_unsafe: false,
             }),
+            end_location: None,
         }],
         location: None,
+        origin: crate::parser::MatchOrigin::Match,
     });
     let outer_match = test_alloc_stmt(Statement::Match {
         value: test_alloc_expr(Expression::Call {
@@ -294,8 +301,10 @@ fn p3642_nested_match_scrutinee_arg_reuse_under_if_needs_clone() {
                 location: None,
                 is_unsafe: false,
             }),
+            end_location: None,
         }],
         location: None,
+        origin: crate::parser::MatchOrigin::Match,
     });
     let func = FunctionDecl {
         name: "export".to_string(),

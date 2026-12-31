@@ -1,5 +1,0 @@
-# known failures
-
-   
-b::broken
-c::flaky

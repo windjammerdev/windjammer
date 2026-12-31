@@ -1,6 +1,6 @@
 //! Packed vectors (`interpreter/vecbody.rs`) answer every builtin exactly as unpacked ones: generated programs
-//! build the same vector twice, once by `push` (stored packed: one scalar type) and once as a list literal
-//! (stored as values), mutate both through a random sequence of the builtins that write (by reference or in
+//! build the same vector twice, once stored packed (one scalar type) and once stored as values (reversing it twice
+//! writes to every element, which unpacks it), mutate both through a random sequence of the builtins that write (by reference or in
 //! place) and print after every step. The packed program repacks before each step (most writes unpack for good,
 //! so without it only the first step would see a packed body) and reads each result element by element too. Both
 //! must print the same, under the walker and the resolved engine (with every loop entering machine code at its
@@ -37,13 +37,13 @@ const COMMON: &[&str] = &[
     "if v.len() > 3 { v.swap(1, 3) }",
     "v.truncate(7)",
     "v.insert(0, X)",
-    "if v.len() > 0 { v.remove(0) }",
-    "if v.len() > 1 { v.swap_remove(1) }",
+    "if v.len() > 0 { let _ = v.remove(0) }",
+    "if v.len() > 1 { let _ = v.swap_remove(1) }",
     "v.dedup()",
     "if v.len() > 2 { v.rotate_left(2) }",
     "if v.len() > 2 { v.rotate_right(1) }",
     "v.push(X)",
-    "if v.len() > 0 { v.pop() }",
+    "if v.len() > 0 { let _ = v.pop() }",
     "if v.len() > 0 { v[0] = X }",
     "v.resize(9, X)",
     "v.extend([X, X])",
@@ -91,7 +91,11 @@ fn program(seed: u64, packed: bool) -> String {
         }
         // every step starts from a freshly packed vector whose read cache is filled (`{v:?}`), then reads
         // the result both through the cache and element by element (the packed form)
-        let repack = if packed { "    v = repack(v)\n" } else { "" };
+        let repack = if packed {
+            "    v = repack(v)\n"
+        } else {
+            "    v.reverse()\n    v.reverse()\n"
+        };
         body += &format!("{repack}    println(\"${{v:?}}\")\n    {op}\n    println(\"${{v:?}} ${{v.len()}}\")\n    if v.len() > 0 {{ println(\"${{v[0]}} ${{v[v.len() - 1]}}\") }}\n");
     }
     // a packed vector read element by element in a hot loop, then written by reference

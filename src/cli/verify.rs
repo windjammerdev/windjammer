@@ -21,7 +21,8 @@ use std::process::{Command, Stdio};
 
 /// Why the compiled program may not run a second time, or `Ok` when it may.
 pub fn rerun_blockers(entry: &Path) -> Result<(), Vec<String>> {
-    let inputs = crate::check::effects::parse_app_inputs(entry).map_err(|e| vec![format!("{e}")])?;
+    let program = crate::check::Program::at(entry).map_err(|e| vec![format!("{e}")])?;
+    let inputs = program.app_inputs().map_err(|e| vec![format!("{e}")])?;
     let a = crate::check::effects::analyze_project(entry, inputs, false);
     let main = a.facts.fns.values().find(|f| f.path == "main" || f.path.ends_with("::main"));
     let Some(main) = main else { return Err(vec!["no `main` found by the effect analysis".into()]) };
@@ -228,6 +229,7 @@ pub fn capture_from<R: Read + Send + 'static>(mut input: R, wait: std::time::Dur
 /// `wj check` reports an error that stops an interpreted run (what the child printed as "not running ...").
 fn refused(entry: &Path, no_lint: bool) -> bool {
     let use_cache = crate::check::effects::manifest_path(entry).is_some();
+    crate::test_runner::session::share_caches();
     let Ok(c) = crate::check::check_path(entry, &crate::check::CheckOptions::new(use_cache)) else { return true };
     let is_lint = |code: &str| code.len() == 5 && code.starts_with('W') && code[1..].bytes().all(|b| b.is_ascii_digit());
     c.report.diagnostics.iter().any(|d| d.is_error() && (!no_lint || !is_lint(&d.code)))

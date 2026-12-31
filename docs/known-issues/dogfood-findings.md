@@ -2,7 +2,7 @@
 
 Each item below has a regression test in `tests/dogfood_findings_test.rs` (compiled output, interpreter
 output, and a hand-derived expectation must agree). Open items are listed in
-`.config/known-test-failures.txt`; a test that starts passing must be removed from that list.
+`.config/known-test-failures.d`; a test that starts passing must be removed from that list.
 
 | Test | Status |
 |------|--------|

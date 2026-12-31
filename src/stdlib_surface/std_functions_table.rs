@@ -2,6 +2,7 @@
 //! Every function a std module provides in some engine: top-level `fn`s of `std/<m>.wj` and `std/<m>/**/*.wj`,
 //! `pub fn`s of `crates/windjammer-runtime/src/<m>.rs` (or `<m>_mod.rs`), and interpreter builtins `"<m>::f"`.
 
+#[rustfmt::skip] // one row a module
 pub static STD_FUNCTIONS: &[(&str, &[&str])] = &[
     ("async", &["block_on", "sleep_ms", "sleep_ms_blocking", "spawn"]),
     ("cap", &["clock", "env", "fs", "net", "process", "rng"]),
@@ -9,14 +10,14 @@ pub static STD_FUNCTIONS: &[(&str, &[&str])] = &[
     ("collections", &["all", "any", "chain", "contains", "count_by", "enumerate", "filter", "find", "first", "flat_map", "flatten", "fold", "group_by", "index_of", "last", "map", "max", "max_by", "min", "min_by", "new_deque", "new_map", "new_set", "none", "nth", "partition", "product", "range", "range_inclusive", "reduce", "repeat", "reverse", "reversed", "skip", "skip_while", "sort", "sort_by", "sum", "take", "take_while", "unique", "zip"]),
     ("compress", &["gunzip", "gzip_decode", "gzip_encode"]),
     ("compute", &["background", "join", "map_reduce", "num_workers", "parallel"]),
-    ("config", &["get", "get_backend", "get_or", "has_backend", "merge", "overlay_matching", "parse_flat", "resolve", "resolve_text", "to_json"]),
+    ("config", &["merge", "overlay_matching", "parse_flat", "resolve", "resolve_text", "to_json"]),
     ("crypto", &["argon2id_raw", "base64_decode", "base64_decode_bytes", "base64_encode", "base64_encode_bytes", "constant_time_eq", "hash_password", "hash_password_argon2id", "hash_password_with_cost", "hmac_sha256", "hmac_sha256_bytes", "password_hash_is_argon2id", "sha1_bytes", "sha256", "sha256_bytes", "sha256_hex", "sha256_string", "sha512", "sha512_bytes", "verify_hmac_sha256", "verify_password"]),
     ("csv", &["parse", "parse_bytes", "parse_with_headers", "reader_with_delimiter", "write", "write_with_headers", "writer_with_delimiter"]),
     ("db", &["connect", "open", "open_postgres", "open_sqlite"]),
     ("dialog", &["open_directory", "open_file", "save_file", "show_confirm", "show_message"]),
     ("encoding", &["base64_decode", "base64_decode_string", "base64_encode", "base64_encode_string", "form_parse", "form_stringify", "hex_decode", "hex_decode_string", "hex_encode", "hex_encode_string", "json_decode", "json_encode", "json_encode_pretty", "url_decode", "url_decode_component", "url_encode", "url_encode_component", "utf8_decode"]),
     ("env", &["args", "current_dir", "current_exe", "get", "get_or", "home_dir", "remove", "remove_var", "set", "set_var", "temp_dir", "var", "vars"]),
-    ("fs", &["append", "append_bytes", "canonicalize", "copy", "create_dir", "create_dir_all", "create_directory", "current_dir", "delete_file", "exists", "extension", "file_exists", "file_name", "file_stem", "is_absolute", "is_dir", "is_file", "is_relative", "join", "list_directory", "metadata", "parent", "read", "read_bytes", "read_dir", "read_file", "read_to_string", "remove_dir", "remove_dir_all", "remove_file", "rename", "set_current_dir", "sync", "write", "write_bytes", "write_file", "write_string"]),
+    ("fs", &["append", "append_bytes", "canonicalize", "copy", "create_dir", "create_dir_all", "create_directory", "current_dir", "delete_file", "exists", "extension", "file_exists", "file_stem", "is_absolute", "is_dir", "is_file", "is_relative", "list_directory", "metadata", "parent", "read", "read_bytes", "read_dir", "read_file", "read_to_string", "remove_dir", "remove_dir_all", "remove_file", "rename", "set_current_dir", "sync", "write", "write_bytes", "write_file", "write_string"]),
     ("http", &["content_type", "delete", "get", "head", "parse_query_string", "patch", "post", "post_json", "put", "request", "serve", "serve_fn", "server_serve"]),
     ("json", &["array", "as_bool", "as_f64", "as_i64", "as_str", "boolean", "get", "get_bool", "get_index", "get_number", "get_string", "is_array", "is_bool", "is_empty", "is_null", "is_number", "is_object", "is_string", "json_string", "keys", "len", "null", "number_f64", "number_i64", "object", "parse", "parse_string", "set", "string", "stringify", "stringify_pretty", "to_string", "to_string_pretty"]),
     ("jwt", &["sign_hs256", "sign_hs256_scoped", "verify_hs256"]),
@@ -31,7 +32,7 @@ pub static STD_FUNCTIONS: &[(&str, &[&str])] = &[
     ("regex", &["compile", "compile_case_insensitive", "compile_with_flags", "escape", "find", "find_all", "find_all_compiled", "find_compiled", "is_match", "is_match_compiled", "new", "replace", "replace_all", "replace_all_compiled", "replace_compiled", "split"]),
     ("storage", &["clear", "clear_with_backend", "get", "get_bytes", "get_json", "get_with_backend", "get_with_ttl", "has", "keys", "keys_with_backend", "remove", "remove_with_backend", "set", "set_bytes", "set_json", "set_with_backend", "set_with_ttl"]),
     ("strings", &["byte_at", "char_count", "chars", "contains", "ends_with", "from_chars", "is_empty", "join", "len", "parse_bool", "parse_f32", "parse_i32", "repeat", "replace", "replacen", "split", "split_lines", "split_whitespace", "starts_with", "substring", "substring_chars", "to_lower", "to_upper", "trim", "trim_end", "trim_start"]),
-    ("subprocess", &["close", "frames_in_agent_command", "invalid_handle", "is_valid", "kill", "read_agent_obs_n", "read_line", "read_line_until_prefix", "spawn", "wait", "write_line"]),
+    ("subprocess", &["close", "frames_in_agent_command", "invalid_handle", "is_valid", "kill", "read_agent_obs_n", "read_line", "read_line_until_prefix", "spawn", "try_wait", "wait", "wait_timeout", "write_line"]),
     ("sync", &["arc", "arc_mutex", "arc_rwlock", "channel", "lock", "mutex", "read", "recv", "rwlock", "send", "shared", "shared_add", "shared_get", "sync_channel", "try_lock", "try_read", "try_write", "unbounded", "write"]),
     ("test", &["assert", "assert_approx_eq", "assert_contains", "assert_empty", "assert_ends_with", "assert_eq", "assert_err", "assert_ge", "assert_gt", "assert_in_range", "assert_le", "assert_length", "assert_lt", "assert_ne", "assert_none", "assert_not_empty", "assert_ok", "assert_panics", "assert_panics_with", "assert_some", "assert_starts_with", "current_test", "ensures", "fail", "failed_count", "invariant", "pass", "passed_count", "requires", "reset", "set_current_test"]),
     ("time", &["duration_days", "duration_hours", "duration_minutes", "duration_seconds", "format", "format_duration_ms", "instant_now", "now", "now_millis", "now_unix", "now_unix_nano", "parse", "parse_duration_ms", "parse_rfc3339", "sleep", "sleep_millis", "to_rfc3339", "utc_now"]),
@@ -42,12 +43,13 @@ pub static STD_FUNCTIONS: &[(&str, &[&str])] = &[
 
 /// Every other item a std module declares (types, traits, constants, modules, `pub use` re-exports), for the
 /// modules whose runtime file exists and exports no name that cannot be read from its text.
+#[rustfmt::skip] // one row a module
 pub static STD_ITEMS: &[(&str, &[&str])] = &[
     ("cap", &["Clock", "Env", "Fs", "Net", "Process", "Rng"]),
     ("cli", &["AppBuilder", "ArgBuilder", "CliApp", "CliMatches"]),
     ("collections", &["BTreeMap", "BTreeSet", "HashMap", "HashSet", "VecDeque"]),
     ("compress", &[]),
-    ("config", &["BackendConfig"]),
+    ("config", &[]),
     ("crypto", &[]),
     ("csv", &[]),
     ("db", &["Connection", "DatabaseType", "Row"]),
@@ -71,4 +73,13 @@ pub static STD_ITEMS: &[(&str, &[&str])] = &[
     ("url", &["Url"]),
     ("uuid", &[]),
     ("yaml", &[]),
+];
+
+/// The types that a std module without a Rust module declares as a wrapper of one Rust type, and that type.
+pub static STD_WRAPPED_TYPES: &[(&str, &str)] = &[
+    ("std::map::ConcurrentMap", "std::collections::HashMap"),
+    ("std::map::Map", "std::collections::HashMap"),
+    ("std::map::OrderedMap", "std::collections::BTreeMap"),
+    ("std::map::OrderedSet", "std::collections::BTreeSet"),
+    ("std::map::SlotMap", "std::collections::HashMap"),
 ];

@@ -7,7 +7,7 @@ use super::std_imports::{
 };
 use super::type_predicates::formal_is_rust_closure_trait;
 use crate::analyzer::OwnershipMode;
-use crate::parser::{Expression, Type};
+use crate::parser::Type;
 
 /// Scanned runtime Rust signature borrows this arg while the WJ formal is still owned.
 ///

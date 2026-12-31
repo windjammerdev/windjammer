@@ -23,6 +23,25 @@ pub const fn is_wasm32() -> bool {
     false
 }
 
+// ---- clock port ---------------------------------------------------------------------------------------------
+
+/// The clock port: origin of the monotonic clock, shared by the interpreter and the checker. The browser host
+/// (wasm32, ADR-0034) has no clock and always runs with deterministic time, so its epoch is never read.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Epoch = std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+pub(crate) struct Epoch;
+#[cfg(target_arch = "wasm32")]
+impl Epoch {
+    pub(crate) fn now() -> Epoch {
+        Epoch
+    }
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+}
+
 // ---- peak resident memory ---------------------------------------------------------------------------------------
 
 /// Peak resident set size of this process in bytes (0 when unknown). `ru_maxrss` is bytes on macOS.
@@ -145,6 +164,42 @@ pub fn extra_c_libraries() -> Vec<libloading::os::unix::Library> {
 #[cfg(all(unix, not(all(target_os = "linux", target_env = "gnu"))))]
 pub fn extra_c_libraries() -> Vec<libloading::os::unix::Library> {
     Vec::new()
+}
+
+/// The C libraries an `extern fn` symbol is looked up in: the process image, then `extra_c_libraries`. They are opened by
+/// `open` and stay open while the value lives, so an address `symbol` returns stays valid as long as the value does.
+#[cfg(unix)]
+pub struct CLibraries(Vec<libloading::os::unix::Library>);
+
+/// Windows has no C library lookup yet (docs/design/platform-boundary.md, follow-up): nothing is opened.
+#[cfg(not(unix))]
+pub struct CLibraries;
+
+#[cfg(unix)]
+impl CLibraries {
+    pub fn open() -> Self {
+        CLibraries(std::iter::once(libloading::os::unix::Library::this()).chain(extra_c_libraries()).collect())
+    }
+
+    /// The address of C symbol `name` in the first library that exports it.
+    pub fn symbol(&self, name: &str) -> Option<*const ()> {
+        self.0.iter().find_map(|lib| {
+            // SAFETY: only the address is taken; the caller calls it after checking the declared signature.
+            let p = *unsafe { lib.get::<*const ()>(name.as_bytes()) }.ok()?;
+            (!p.is_null()).then_some(p)
+        })
+    }
+}
+
+#[cfg(not(unix))]
+impl CLibraries {
+    pub fn open() -> Self {
+        CLibraries
+    }
+
+    pub fn symbol(&self, _name: &str) -> Option<*const ()> {
+        None
+    }
 }
 
 // ---- files ------------------------------------------------------------------------------------------------------

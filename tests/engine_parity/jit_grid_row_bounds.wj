@@ -1,0 +1,11 @@
+// An index past the end of a row read and written in place is the walker's failure, after the same work.
+fn main() {
+    let mut m: Vec<Vec<int>> = [[1, 2, 3], [4, 5, 6]]
+    let mut s = 0
+    let mut j = 0
+    while j < 2 + s {
+        m[1][j] = m[0][j] + 1
+        s += m[1][j]
+        j += 1
+    }
+}

@@ -93,8 +93,7 @@ fn bench_cold_compilation(c: &mut Criterion) {
             let input = SourceInput::new(&db, "test.wj".into(), SAMPLE_CODE.to_string());
 
             // Full compilation pipeline
-            let tokens = tokenize(&db, input);
-            let parsed = parse_tokens(&db, tokens);
+            let parsed = parse_tokens(&db, input);
             let typed = analyze_types(&db, parsed);
             let optimized = optimize_program(&db, typed);
             let rust_code = generate_rust(&db, optimized);
@@ -111,16 +110,14 @@ fn bench_hot_compilation(c: &mut Criterion) {
         let input = SourceInput::new(&db, "test.wj".into(), SAMPLE_CODE.to_string());
 
         // Warm up the cache
-        let tokens = tokenize(&db, input);
-        let parsed = parse_tokens(&db, tokens);
+        let parsed = parse_tokens(&db, input);
         let typed = analyze_types(&db, parsed);
         let optimized = optimize_program(&db, typed);
         let _rust_code = generate_rust(&db, optimized);
 
         b.iter(|| {
             // Recompile with same input (should hit cache)
-            let tokens = tokenize(&db, input);
-            let parsed = parse_tokens(&db, tokens);
+            let parsed = parse_tokens(&db, input);
             let typed = analyze_types(&db, parsed);
             let optimized = optimize_program(&db, typed);
             let rust_code = generate_rust(&db, optimized);
@@ -138,8 +135,7 @@ fn bench_incremental_compilation(c: &mut Criterion) {
                 let db = CompilerDatabase::new();
                 let input = SourceInput::new(&db, "test.wj".into(), SAMPLE_CODE.to_string());
 
-                let tokens = tokenize(&db, input);
-                let parsed = parse_tokens(&db, tokens);
+                let parsed = parse_tokens(&db, input);
                 let typed = analyze_types(&db, parsed);
                 let optimized = optimize_program(&db, typed);
                 let _rust_code = generate_rust(&db, optimized);
@@ -151,8 +147,7 @@ fn bench_incremental_compilation(c: &mut Criterion) {
                 let input_modified =
                     SourceInput::new(&db, "test.wj".into(), SAMPLE_CODE_MODIFIED.to_string());
 
-                let tokens = tokenize(&db, input_modified);
-                let parsed = parse_tokens(&db, tokens);
+                let parsed = parse_tokens(&db, input_modified);
                 let typed = analyze_types(&db, parsed);
                 let optimized = optimize_program(&db, typed);
                 let rust_code = generate_rust(&db, optimized);
@@ -172,10 +167,9 @@ fn bench_full_pipeline(c: &mut Criterion) {
         let input = SourceInput::new(&db, "test.wj".into(), SAMPLE_CODE.to_string());
 
         b.iter(|| {
-            let tokens = tokenize(&db, input);
-            let parsed = parse_tokens(&db, tokens);
+            let parsed = parse_tokens(&db, input);
 
-            black_box(parsed.program(&db));
+            black_box(parsed.outcome(&db));
         });
     });
 

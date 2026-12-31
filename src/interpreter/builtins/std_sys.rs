@@ -2,8 +2,10 @@
 //! remaining `std::strings` helpers. Semantics mirror `crates/windjammer-runtime` (same results,
 //! same error strings: they are the host's `io::Error` texts).
 
+use super::core_value::core_value;
 use super::*;
 use crate::interpreter::native::{downcast, Native};
+use crate::interpreter::path_core;
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
@@ -155,10 +157,6 @@ fn meta_value(path: &str) -> Value {
     }
 }
 
-fn path_part(p: &str, f: fn(&Path) -> Option<&std::ffi::OsStr>) -> Value {
-    Value::option(f(Path::new(p)).map(|x| s(&x.to_string_lossy())))
-}
-
 // ---------------------------------------------------------------- random
 
 struct RngObj(RefCell<rand::rngs::StdRng>);
@@ -225,6 +223,9 @@ fn register_fs(r: &mut Registry) {
     r.func("fs::read", |it, a| {
         let p = arg_str(&a, 0, "read")?;
         let read = read_file_bytes(it, &p)?;
+        if let Err(e) = &read {
+            it.note_read_failed(&p, e);
+        }
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),
             Err(e) => Value::err(Value::str(e.to_string())),
@@ -315,21 +316,13 @@ fn register_fs(r: &mut Registry) {
             Err(e) => Value::err(Value::str(e.to_string())),
         })
     });
-    for n in ["fs::join", "path::join"] {
-        r.func(n, |_, a| {
-            let p = Path::new(arg_str(&a, 0, "join")?.as_str()).join(arg_str(&a, 1, "join")?.as_str());
-            Ok(s(&p.to_string_lossy()))
-        });
-    }
-    r.func("fs::extension", |_, a| Ok(path_part(arg_str(&a, 0, "extension")?.as_str(), |p| p.extension())));
-    r.func("fs::file_name", |_, a| Ok(path_part(arg_str(&a, 0, "file_name")?.as_str(), |p| p.file_name())));
-    r.func("path::file_name", |_, a| Ok(path_part(arg_str(&a, 0, "file_name")?.as_str(), |p| p.file_name())));
-    r.func("fs::file_stem", |_, a| Ok(path_part(arg_str(&a, 0, "file_stem")?.as_str(), |p| p.file_stem())));
-    r.func("fs::parent", |_, a| {
-        Ok(Value::option(Path::new(arg_str(&a, 0, "parent")?.as_str()).parent().map(|p| s(&p.to_string_lossy()))))
-    });
-    r.func("fs::is_absolute", |_, a| Ok(Value::Bool(Path::new(arg_str(&a, 0, "is_absolute")?.as_str()).is_absolute())));
-    r.func("fs::is_relative", |_, a| Ok(Value::Bool(Path::new(arg_str(&a, 0, "is_relative")?.as_str()).is_relative())));
+    r.func("path::join", |_, a| Ok(core_value(path_core::join(&arg_str(&a, 0, "join")?, &arg_str(&a, 1, "join")?))));
+    r.func("fs::extension", |_, a| Ok(core_value(path_core::extension(&arg_str(&a, 0, "extension")?))));
+    r.func("path::file_name", |_, a| Ok(core_value(path_core::file_name(&arg_str(&a, 0, "file_name")?))));
+    r.func("fs::file_stem", |_, a| Ok(core_value(path_core::file_stem(&arg_str(&a, 0, "file_stem")?))));
+    r.func("fs::parent", |_, a| Ok(core_value(path_core::parent(&arg_str(&a, 0, "parent")?))));
+    r.func("fs::is_absolute", |_, a| Ok(core_value(path_core::is_absolute(&arg_str(&a, 0, "is_absolute")?))));
+    r.func("fs::is_relative", |_, a| Ok(core_value(path_core::is_relative(&arg_str(&a, 0, "is_relative")?))));
     r.func("path::glob_match", |_, a| {
         Ok(Value::Bool(glob_match(arg_str(&a, 0, "glob_match")?.as_str(), arg_str(&a, 1, "glob_match")?.as_str())))
     });
@@ -582,13 +575,6 @@ fn register_uuid_log_strings(r: &mut Registry) {
         ))
     });
     r.func("strings::is_empty", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_empty")?.is_empty())));
-    r.func("strings::replacen", |_, a| {
-        Ok(Value::str(arg_str(&a, 0, "replacen")?.replacen(
-            arg_str(&a, 1, "replacen")?.as_str(),
-            arg_str(&a, 2, "replacen")?.as_str(),
-            arg_usize(&a, 3, "replacen")?,
-        )))
-    });
 }
 
 fn uuid_text(b: &[u8; 16]) -> String {

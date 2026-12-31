@@ -65,24 +65,11 @@ impl<'ast> CodeGenerator<'ast> {
             || crate::codegen::rust::stdlib_method_traits::is_set_type(ty)
     }
 
-
-    /// `Vec<u8>` / `Vec<uint8>` — FFI/WAL byte buffers may emit `&Vec` + clone at store sites.
+    /// `Vec<u8>` — FFI/WAL byte buffers may emit `&Vec` + clone at store sites.
     pub(in crate::codegen::rust) fn param_type_is_byte_vec(ty: &Type) -> bool {
-        let elem_is_u8 = |inner: &Type| {
-            matches!(
-                inner,
-                Type::Custom(n) if n == "u8" || n == "uint8" || n == "byte"
-            )
-        };
-        match ty {
-            Type::Vec(inner) => elem_is_u8(inner),
-            Type::Parameterized(name, args) if name == "Vec" => {
-                args.first().is_some_and(elem_is_u8)
-            }
-            _ => false,
-        }
+        ty.vec_element_type()
+            .is_some_and(|elem| matches!(elem, Type::Custom(n) if n == "u8"))
     }
-
 
     /// True when every use of `param_name` is forwarding into a runtime AsRef module
     /// (`db`, `env`, `fs`, `strings`, …). Historically those kept owned WJ `string`
@@ -674,8 +661,9 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
 
-    /// WJ owned formal + runtime/scanned Rust borrow (registry + fallback driven).
-    fn callee_arg_is_wj_owned_rust_borrowed(
+    /// WJ owned formal + Rust borrow of the function `sig` names: its own signatures under its key, and for a std
+    /// function what std publishes for it.
+    pub(super) fn callee_arg_is_wj_owned_rust_borrowed(
         &self,
         sig: &crate::analyzer::FunctionSignature,
         arg_index: usize,
@@ -686,7 +674,6 @@ impl<'ast> CodeGenerator<'ast> {
             return true;
         }
         let pidx = sig.arg_param_index(arg_index);
-        let simple = sig.name.rsplit("::").next().unwrap_or(&sig.name);
         let wj_owned_container = |candidate: &crate::analyzer::FunctionSignature| {
             candidate
                 .formal_param_type(pidx)
@@ -694,9 +681,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .is_some_and(|t| {
                     !matches!(t, Type::Reference(_) | Type::MutableReference(_))
                         && !crate::codegen::rust::types::is_windjammer_text_type(t)
-                        && (matches!(t, Type::Vec(_))
-                            || matches!(t, Type::Parameterized(n, _) if n == "Vec")
-                            || matches!(t, Type::Custom(_)))
+                        && (t.is_vec_type() || matches!(t, Type::Custom(_)))
                 })
         };
         let runtime_borrow = |candidate: &crate::analyzer::FunctionSignature| {
@@ -711,73 +696,51 @@ impl<'ast> CodeGenerator<'ast> {
         let mut has_wj_owned = !sig.formal_param_types.is_empty() && wj_owned_container(sig);
         let mut has_runtime_borrow = runtime_borrow(sig);
 
-        for reg in [
+        let std = self.std_callee(&sig.name);
+        let registered = [
             self.global_signature_registry.as_deref(),
             Some(&self.signature_registry),
-            Some(crate::analyzer::SignatureRegistry::stdlib()),
         ]
-        .into_iter()
-        .flatten()
+        .map(|reg| reg.and_then(|reg| reg.own_definition(&sig.name)));
+        for published in registered
+            .into_iter()
+            .chain([std.declared, std.runtime])
+            .flatten()
         {
-            for key in [sig.name.as_str(), simple] {
-                if let Some(stub) = reg.get_signature(key) {
-                    if !stub.formal_param_types.is_empty() && wj_owned_container(stub) {
-                        has_wj_owned = true;
-                    }
-                    if runtime_borrow(stub) {
-                        has_runtime_borrow = true;
-                    }
-                }
-                if let Some(fb) = reg.get_fallback_signature(key) {
-                    if runtime_borrow(fb) {
-                        has_runtime_borrow = true;
-                    }
-                    if !fb.formal_param_types.is_empty() && wj_owned_container(fb) {
-                        has_wj_owned = true;
-                    }
-                }
-            }
-        }
-        // Module-qualified runtime std (`strings::from_chars` → `&[char]`).
-        if !has_runtime_borrow {
-            for key in [sig.name.as_str(), simple] {
-                if let Some(scanned) =
-                    crate::analyzer::SignatureRegistry::stdlib().get_signature(key)
-                {
-                    if runtime_borrow(scanned) {
-                        has_runtime_borrow = true;
-                    }
-                }
-            }
+            has_wj_owned |=
+                !published.formal_param_types.is_empty() && wj_owned_container(published);
+            has_runtime_borrow |= runtime_borrow(published);
         }
         has_wj_owned && has_runtime_borrow
     }
 
 
-    /// True when every forward of `param_name` is into a scanned `AsRef<Path>` formal
-    /// (`Reference(Path)` in the signature registry).
+    /// True when every forward of the text parameter `param_name` is into a std function whose formal, as the call
+    /// reads it, borrows a type of `std::path` (`fs::write<P: AsRef<Path>>`), so a `&str` is accepted there too.
     pub(in crate::codegen::rust) fn param_only_forwards_to_path_asref_callees(
         &self,
         body: &[&'ast Statement<'ast>],
         param_name: &str,
         func: &FunctionDecl<'ast>,
     ) -> bool {
-        if !self.param_only_used_as_call_argument(body, param_name, func) {
+        let is_text = |ty: &Type| crate::codegen::rust::types::is_windjammer_text_type(ty);
+        if !func
+            .parameters
+            .iter()
+            .any(|p| p.name == param_name && is_text(&p.type_))
+            || !self.param_only_used_as_call_argument(body, param_name, func)
+        {
             return false;
         }
+        let path_types = crate::stdlib_surface::std_functions::items("path").unwrap_or_default();
         let mut saw_site = false;
         let mut all_path_asref = true;
         let mut visit = |sig: &crate::analyzer::FunctionSignature, arg_index: usize| {
             saw_site = true;
-            let pidx = sig.arg_param_index(arg_index);
-            let is_path = sig.param_types.get(pidx).is_some_and(|t| {
-                matches!(
-                    t,
-                    Type::Reference(inner)
-                        if matches!(**inner, Type::Custom(ref n) if n == "Path" || n.ends_with("::Path"))
-                )
-            });
-            if !is_path {
+            let formal = sig.param_types.get(sig.arg_param_index(arg_index));
+            let borrows_path = matches!(formal, Some(Type::Reference(inner)) if matches!(&**inner, Type::Custom(n)
+                if path_types.contains(&n.rsplit("::").next().unwrap_or(n))));
+            if !borrows_path || self.std_callee(&sig.name).runtime.is_none() {
                 all_path_asref = false;
             }
         };
@@ -1059,6 +1022,7 @@ impl<'ast> CodeGenerator<'ast> {
                         || self.param_type_is_asref_runtime_receiver(name)
                         || crate::codegen::rust::stdlib_method_traits::is_runtime_std_module(name)
             ),
+            _ if self.calls_local_value(function) => false,
             Expression::Identifier { name, .. } => {
                 crate::codegen::rust::stdlib_method_traits::callee_path_is_runtime_std(name)
                     || name.contains("::")

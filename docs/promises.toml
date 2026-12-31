@@ -396,6 +396,22 @@ id = "wj fix --docs"
 statement = "Also migrate ```windjammer / ```wj code fences in .md files"
 
 [[promise]]
+id = "wj fix --to"
+statement = "Migrate to release VERSION: apply the rule files `migrations/to-X.Y.Z.wj` of every release after --from, up to VERSION (a dry run unless --apply)"
+
+[[promise]]
+id = "wj fix --from"
+statement = "The release the code is on (default: the release of the project's toolchain pin)"
+
+[[promise]]
+id = "wj fix --apply"
+statement = "With --to: write the migrated files (default: only report what would change)"
+
+[[promise]]
+id = "wj fix --allow-dirty"
+statement = "With --to --apply: write even when the git work tree has uncommitted changes or there is none"
+
+[[promise]]
 id = "wj replay"
 statement = "Step through a recorded or simulated run deterministically: breakpoints, stepping, going back, and the values of bindings at any step, from a script of commands (ADR-0035)"
 
@@ -433,7 +449,7 @@ statement = "Shrink a failing project to a minimal, anonymized reproduction (del
 
 [[promise]]
 id = "wj reduce --oracle"
-statement = "Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, or `cmd '<shell>'` (exit 0 = bug present)"
+statement = "Bug oracle: `rustc-error E0308[:regex]`, `panic` (alias `crash`), `miscompile`, `engines-disagree` (interpreter and compiled build disagree), or `cmd '<shell>'` (exit 0 = bug present)"
 
 [[promise]]
 id = "wj reduce --output"
@@ -1040,6 +1056,9 @@ id = "code WJ0211"
 
 [[promise]]
 id = "code WJ0212"
+
+[[promise]]
+id = "code WJ0213"
 
 [[promise]]
 id = "code WJ0214"

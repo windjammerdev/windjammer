@@ -60,12 +60,14 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |
 | WJ0196 | a WJSL shader holds a character the lexer cannot tokenize, such as a `#` line (use `//`) |
 | WJ0020 | `string + int`, arithmetic on strings, or declared `int` mixed with declared `float` |
+| WJ0003 (unused value) | an `if` without `else` or a loop body that ends with a value, a call's included (`seen.insert(x)`, `match n { .. }`): write `let _ = ..` or `return ..` (SPEC-STMT-014); `wj fix` writes `let _ =` where it is the only reading |
 | WJ0003 (return) | literal of the wrong type returned from a function |
 | WJ0003 (closure result) | a closure whose value, or a `return` in it, is of another type than its place declares: `apply(\|n\| "x", 3)` for `fn apply(f: fn(int) -> int, ..)`, a method's or a struct field's function type, an annotated `let`, a function's own result, `filter` and the other core methods. A result that an argument chooses (`fn(int) -> U`) is not judged |
 | WJ0021 | duplicate top-level definition |
 | WJ0023 | forbidden Rust pattern (`.as_str()`, redundant `@derive`) |
 | WJ0024-0028 | effect, taint, execution-mode, numeric-inference and analysis errors |
 | W0001-W0008, W0010, W0011 | Rust-leakage lints and ADR-0014 deprecations |
+| W0022 | A declaration of the program replaces an always-available name (SPEC-INTR-009) |
 
 Moves, borrow conflicts, lifetimes and anything that needs expression types beyond the cases
 above still need rustc. Those errors are translated back to

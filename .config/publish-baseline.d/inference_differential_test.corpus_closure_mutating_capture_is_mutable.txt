@@ -1,0 +1,1 @@
+inference_differential_test::corpus_closure_mutating_capture_is_mutable

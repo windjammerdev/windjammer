@@ -3,6 +3,7 @@
 pub mod anonymize;
 mod ddmin;
 mod engine;
+pub mod engines;
 mod finish;
 mod names;
 mod oracle;

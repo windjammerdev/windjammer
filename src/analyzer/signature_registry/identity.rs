@@ -3,6 +3,8 @@
 use super::{FunctionSignature, SignatureRegistry};
 use std::collections::HashMap;
 
+mod call_links;
+
 /// Every declaration of a key that two impls of one type share with different formals (`impl Mul<f32> for V` and
 /// `impl Mul<V> for V` both define `V::mul`): `signatures` holds the last, this holds all, so a call is resolved by
 /// its arguments' types. Not part of the metadata snapshot: a dependency's overloads fall back to the last one.
@@ -290,6 +292,22 @@ impl SignatureRegistry {
             self.impl_method_traits.insert(key.clone(), t.split('<').next().unwrap_or(t).to_string());
         }
         self.trait_impl_method_keys.insert(key);
+    }
+
+    /// Registers `func` of an inherent impl `block` (`impl Type { fn method }`) under `Type::method`, and records that
+    /// declaration: [`Self::is_inherent_method_key`] then knows `Type::method` names a member of `Type`, not a free
+    /// function of a module called `Type`.
+    pub fn add_inherent_method(
+        &mut self,
+        block: &crate::parser::ImplBlock<'_>,
+        func: &crate::parser::FunctionDecl<'_>,
+        sig: FunctionSignature,
+    ) {
+        let (type_name, method) = (&block.type_name, &func.name);
+        let base = type_name.split('<').next().unwrap_or(type_name);
+        self.inherent_method_keys
+            .insert(format!("{base}::{method}"));
+        self.add_function(format!("{type_name}::{method}"), sig);
     }
 
     /// The trait an impl method `Type::method` implements, as its `impl Trait for Type` declares it.

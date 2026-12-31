@@ -107,4 +107,19 @@ mod tests {
             assert!(l >= 0.0);
         }
     }
+
+    /// The figure is the system's own, not a constant: it lies between two readings of `/proc/loadavg` around it.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn load_average_is_the_figure_the_system_reports() {
+        let system = || -> f64 {
+            let text = std::fs::read_to_string("/proc/loadavg").unwrap();
+            text.split(' ').next().unwrap().parse().unwrap()
+        };
+        let (before, l, after) = (system(), load_average().unwrap(), system());
+        assert!(
+            before.min(after) - 0.011 <= l && l <= before.max(after) + 0.011,
+            "{before} {l} {after}"
+        );
+    }
 }
