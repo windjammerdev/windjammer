@@ -11,7 +11,7 @@ use super::error::{ErrorKind, RuntimeError, Span};
 use crate::module_system::sources::SourceFile;
 use crate::parser::{Item, Program};
 use crate::resolve::{Collected, Def, DefId, DefKind, Found, ResolvedProgram};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A parsed program file placed in the module tree.
@@ -64,6 +64,37 @@ pub fn parse_files(files: &[SourceFile], share: Option<&super::parse_share::Pars
         }
     }
     Ok(loaded)
+}
+
+/// A name that one module re-exports from std (`pub use std::math::sqrt as root`) is that std item in every module that
+/// imports it. `packages` are the module paths the program and its dependencies start at.
+fn resolve_reexported_std_names(files: &mut [LoadedFile], packages: &[Vec<String>]) {
+    use crate::resolve::{with_std_names_resolved, ModuleFile, StdReexports};
+    let package_of = |module: &[String]| {
+        packages
+            .iter()
+            .find(|p| !p.is_empty() && module.starts_with(p))
+            .map_or(&[][..], |p| p.as_slice())
+    };
+    let resolved: Vec<_> = {
+        let views = files.iter().map(|f| ModuleFile {
+            package: package_of(&f.module_path),
+            module: &f.module_path,
+            program: f.program,
+        });
+        let reexports = StdReexports::of(views.clone());
+        if reexports.is_empty() {
+            return;
+        }
+        views
+            .map(|view| with_std_names_resolved(view, &reexports))
+            .collect()
+    };
+    for (file, resolved) in files.iter_mut().zip(resolved) {
+        if let Some(program) = resolved {
+            file.program = Box::leak(Box::new(program));
+        }
+    }
 }
 
 /// Per file: renames (`Name` -> `Name__in_<module path>`) for private structs whose name is also defined in
@@ -180,7 +211,11 @@ impl Interpreter {
                 all.push(f);
             }
         }
-        *self.dep_crates = crate_paths.iter().filter_map(|p| p.first().cloned()).collect();
+        resolve_reexported_std_names(&mut all, &crate_paths);
+        *self.dep_crates = crate_paths
+            .iter()
+            .filter_map(|p| p.first().cloned())
+            .collect();
         let entry = &all[0];
         self.modules[0].file = entry.file.clone();
         self.modules[0].name = entry.file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -414,25 +449,10 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `use target::*`: every name visible in `target` (items and its own imports); enum: its variants.
+    /// `use target::*`: every name visible in `target` (items and its `pub use`s, globs followed); enum: its variants.
     fn bind_glob(&mut self, c: &Collected<'static>, ids: &HashMap<DefId, usize>, target: &Def, into: usize, from: DefId) {
-        let mut names: Vec<String> = Vec::new();
-        if target.kind == DefKind::Enum {
-            for v in c.members.get(&target.id).into_iter().flatten() {
-                names.push(c.defs.get(*v).name.clone());
-            }
-        } else if let Some(scope) = c.modules.get(&target.id) {
-            names.extend(scope.items.keys().cloned());
-            for u in &scope.uses {
-                if let crate::resolve::Binding::Named(n) = &u.binding {
-                    if u.is_pub {
-                        names.push(n.clone());
-                    }
-                }
-            }
-        }
-        names.sort();
-        names.dedup();
+        let mut names = BTreeSet::new();
+        glob_names(c, target, &mut HashSet::new(), &mut names);
         for n in names {
             let segs = [n.clone()];
             let found: Vec<DefId> = if target.kind == DefKind::Enum {
@@ -456,11 +476,43 @@ impl Interpreter {
             };
             let pick = found.iter().map(|d| c.defs.get(*d)).find(|d| c.is_visible_from(d, from) && !matches!(d.kind, DefKind::Impl));
             if let Some(d) = pick {
-                if let Some(imp) = self.import_for(c, ids, d) {
-                    self.modules[into].imports.entry(n).or_insert(imp);
+                match self.import_for(c, ids, d) {
+                    // modules that re-export each other hand a module its own item back: that name is already here
+                    Some(Import::Item(m, item)) if m == into && item == n => {}
+                    Some(imp) => {
+                        self.modules[into].imports.entry(n).or_insert(imp);
+                    }
+                    None => {}
                 }
             }
         }
     }
 }
 
+/// The names `use target::*` can bring in: an enum's variants; a module's items, its named `pub use`s and, through each
+/// `pub use other::*`, the names of `other`. `seen` ends a ring of modules that re-export each other.
+fn glob_names(c: &Collected<'static>, target: &Def, seen: &mut HashSet<DefId>, names: &mut BTreeSet<String>) {
+    if !seen.insert(target.id) {
+        return;
+    }
+    if target.kind == DefKind::Enum {
+        names.extend(c.members.get(&target.id).into_iter().flatten().map(|v| c.defs.get(*v).name.clone()));
+        return;
+    }
+    let Some(scope) = c.modules.get(&target.id) else { return };
+    names.extend(scope.items.keys().cloned());
+    for u in scope.uses.iter().filter(|u| u.is_pub) {
+        match &u.binding {
+            crate::resolve::Binding::Named(n) => {
+                names.insert(n.clone());
+            }
+            crate::resolve::Binding::Glob => {
+                for f in c.resolve_type_path(target.id, &u.segments) {
+                    if let Found::Def(d) = f {
+                        glob_names(c, c.defs.get(d), seen, names);
+                    }
+                }
+            }
+        }
+    }
+}

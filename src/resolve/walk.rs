@@ -630,7 +630,18 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         self.push_with_callee(e, e, kind, callee, argc, res)
     }
 
-    fn push_with_callee(&mut self, e: &Expression<'_>, f: &Expression<'_>, kind: CallKind, callee: String, argc: usize, res: Res) {
+    fn push_with_callee(
+        &mut self,
+        e: &Expression<'_>,
+        f: &Expression<'_>,
+        kind: CallKind,
+        callee: String,
+        argc: usize,
+        res: Res,
+    ) {
+        let head_bound_here = callee
+            .split_once("::")
+            .is_some_and(|(head, _)| self.is_local(head));
         self.out.push(CallResolution {
             key: ExprKey(e as *const Expression<'_> as usize),
             callee_key: ExprKey(f as *const Expression<'_> as usize),
@@ -643,6 +654,7 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             res,
             str_args: literal_string_args(e),
             ident_args: ident_args(e),
+            head_bound_here,
         });
     }
 

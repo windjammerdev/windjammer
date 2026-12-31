@@ -27,10 +27,9 @@ impl<'ast> Analyzer<'ast> {
                 if self.copy_structs.contains(name) {
                     return true;
                 }
-                if name
-                    .split("::")
-                    .last()
-                    .is_some_and(|base| self.copy_structs.contains(base))
+                if self
+                    .copy_structs
+                    .contains(crate::type_classification::program_type_name(name))
                 {
                     return true;
                 }

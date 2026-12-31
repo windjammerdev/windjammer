@@ -843,3 +843,54 @@ fn test_cast_expression() {
     let expr = parse_expr("x as i32");
     assert!(matches!(expr, Expression::Cast { .. }));
 }
+
+// ============================================================================
+// WHAT A `match` WAS WRITTEN AS
+// ============================================================================
+
+/// Every construct the parser turns into a `match` says which it was, since checks that judge an arm's value read the
+/// origin, not the shape: an `if let` without `else`, a `while let` and a `matches!` look like any written `match`.
+#[test]
+fn each_construct_lowered_to_a_match_records_its_origin() {
+    let cases = [
+        ("match n { 1 => 2, _ => 3 }", "Match"),
+        ("match { n > 0 => { 1 } _ => {} }", "Match"),
+        ("if let Some(x) = o { x }", "IfLet { else_written: false }"),
+        (
+            "if let Some(x) = o { x } else { }",
+            "IfLet { else_written: true }",
+        ),
+        (
+            "let v = if let Some(x) = o { x } else { 0 }",
+            "IfLet { else_written: true }",
+        ),
+        (
+            "let v = 1 + if let Some(x) = o { x }",
+            "IfLet { else_written: false }",
+        ),
+        ("while let Some(x) = o { x }", "WhileLet"),
+        ("let b = matches!(n, 1 | 2)", "Matches"),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(src, want)| {
+            let program = parse_program(&format!(
+                "fn test(n: int, o: Option<int>) {{\n    {src}\n}}\n"
+            ));
+            let tree = format!("{:?}", program.items);
+            let got: Vec<&str> = tree
+                .split("origin: ")
+                .skip(1)
+                .map(|s| &s[..s.len().min(want.len() + 2)])
+                .collect();
+            let is_want = |s: &str| {
+                s.strip_prefix(want).is_some_and(|rest| {
+                    !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                })
+            };
+            (got.len() != 1 || !is_want(got[0]))
+                .then(|| format!("`{src}`: {got:?}, expected [{want}]"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

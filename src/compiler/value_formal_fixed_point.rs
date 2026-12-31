@@ -61,7 +61,9 @@ impl FormalScope {
             Type::Custom(name) => {
                 let leaf = name.rsplit("::").next().unwrap_or(name);
                 self.copy_types.contains(name)
-                    || self.copy_types.contains(leaf)
+                    || self
+                        .copy_types
+                        .contains(crate::type_classification::program_type_name(name))
                     || crate::type_classification::is_copy_primitive(leaf)
                     || (!self.declared_types.contains(leaf) && crate::type_classification::is_known_copy_aggregate(leaf))
             }

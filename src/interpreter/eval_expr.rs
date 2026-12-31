@@ -540,6 +540,13 @@ impl Interpreter {
             };
             is_key = true;
         }
+        // a std struct by its path is the host's, also in a program with a struct of that name
+        if name.starts_with("std::") && !is_key {
+            let std_name = crate::type_classification::std_type_name(&name);
+            if let Some(names) = self.builtins.constructible_fields(std_name) {
+                return self.eval_host_struct_literal(std_name, names, fields, env);
+            }
+        }
         // enum struct variant: Enum::Variant { .. }
         let is_struct = is_key && self.structs.contains_key(&name);
         if let (false, Some((en, var))) = (is_struct, name.rsplit_once("::")) {
