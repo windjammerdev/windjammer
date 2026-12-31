@@ -134,7 +134,7 @@ rung each kernel must reach before P5 can close.
 | D3 | time travel: `wj replay` with scripts, `print`, `next`/`finish`, watches | landed on the walker (ADR-0035) | replay on the resolved engine; `back` in O(steps since a checkpoint); a DAP adapter for editors | `tests/time_travel_test.rs` |
 | D4 | REPL: continuation, history, recall | landed | values and types inspectable (`:type`), the resolved engine, under 50 ms per line | REPL tests |
 | D5 | hot reload between calls | landed (ADR-0024) | reload a running game loop without losing state | hot-reload tests |
-| D6 | tokens an agent reads per error (`wj check`, agent format) | 126 | <= 80 | `cost.diag.check_tokens_per_error_agent` |
+| D6 | tokens an agent reads per error (`wj check`, agent format) | 123 | <= 80 | `cost.diag.check_tokens_per_error_agent` |
 | D7 | the agent loop: a typical 190-line program (`bench/interp/startup/agent_loop.wj`: parsing, validation, structs, enums, a map, closures, `Result`) run after an edit through the default `wj run` (check + run) | interpreted: 581M instructions retired, 0.10 to 0.25 s wall on a loaded machine; compiled after the same edit (`wj run --compiled`): 1.1 to 3.0 s wall (wj's own 657M instructions; cargo and rustc not counted), so the interpreter is 7x to 12x faster per edit. By phase: move prediction 242M (42%: the file's Rust generated in process), local-mut 83M, numeric 74M, analyzer 30M, IR 12M, the program itself 65M. Found on the way: a stray `wj.toml` above the program made the durable-function scan read every `.wj` below it (2,508M), and inside the compiler checkout it cost about 300M per run; the scan now starts with the program's own sources | <= 150M and <= 50 ms (move prediction without generating Rust, local-mut sharing the analyzer's walk) | `instr_baseline.json` `agent_loop` (+3%), output checked against `bench/interp/expected/agent_loop.out` |
 
 ## Ladder 4: coverage
@@ -152,7 +152,7 @@ rung each kernel must reach before P5 can close.
 |---|---|---|---|---|
 | K1 | interpreted-first cost per trial vs compiled-first (pilot 5) | 0.026 vs 0.043 USD | keep the 0.6 ratio | pilots, `bench/agent-dx/` |
 | K2 | interpreted-first pass@1 on the compiled oracle (pilot 5) | 0.667 (0.967 with one final build) | >= 0.97 with no final build | ADR-0033 predictions, drift ledger |
-| K3 | open friction events (offline replay) | 9 | 0 | `cost.friction.events_open` |
+| K3 | open friction events (offline replay) | 0 | 0 | `cost.friction.events_open` |
 | K4 | cost per task vs plain Rust (pilot 6) | 0.040 vs 0.033 USD, 4.8 vs 3.0 turns | below Rust | `bench/agent-dx/friction/ratchet.json` |
 
 ## Decision

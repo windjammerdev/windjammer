@@ -1,1 +1,1 @@
-open-compiler-bug: WJ0015: no method `len` found for `std::str::Split<'a, P>`
+user-error: WJ0035: an iterator is used as a list: `len` is a list method

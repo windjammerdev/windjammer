@@ -12,17 +12,17 @@
     ":(exclude,glob)bench/agent-dx/friction/events/**/status.txt"
   ],
   "shrink": {
-    "cost.friction.events_open": 9,
-    "cost.friction.open_compiler_bugs": 9,
+    "cost.friction.events_open": 0,
+    "cost.friction.open_compiler_bugs": 0,
     "cost.noise.lines_per_build": 0,
-    "cost.diag.check_tokens_per_error_human": 277,
-    "cost.diag.check_tokens_per_error_agent": 126,
+    "cost.diag.check_tokens_per_error_human": 268,
+    "cost.diag.check_tokens_per_error_agent": 124,
     "cost.diag.build_tokens_per_error_human": 116,
     "cost.diag.build_tokens_per_error_agent": 57
   },
   "grow": {
-    "cost.diag.fix_coverage": 0,
-    "cost.fixsim.reached_green": 0
+    "cost.diag.fix_coverage": 0.333,
+    "cost.fixsim.reached_green": 4
   },
   "zero": {
     "cost.fixsim.new_diagnostics": 0

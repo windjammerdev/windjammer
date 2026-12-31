@@ -5,5 +5,5 @@ warning[W0008]: `println` with a `{}` format string: use `${..}` interpolation
   |     ^^^^^^^^^^^^^^^^^^^^
   = help: replace `println("x = {}", x)` with `println("x = ${x}")`
   = note: ADR-0014: Windjammer has no macros; the `!` forms become errors in a future release
-  = fix (auto-fixable): replace `println("x = {}", x)` with `println("x = ${x}")`
+  = fix (auto-fixable): the help above
   = explain: wj explain W0008
