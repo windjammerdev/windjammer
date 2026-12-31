@@ -8,6 +8,8 @@ use super::CodeGenerator;
 /// Facts and flags consumed while emitting one program.
 #[derive(Default)]
 pub(crate) struct IdiomScratch {
+    /// The receiver a `let` binds ahead of itself (`receiver_kept_alive`), by node address, and its Rust once generated.
+    pub kept_receiver: Option<(usize, String, Option<String>)>,
     /// Every struct and enum name the crate declares (all modules): a runtime type of the same name is not that type.
     pub(crate) crate_user_type_names: HashSet<String>,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).
@@ -37,6 +39,11 @@ pub(crate) struct IdiomScratch {
     pub(crate) adapter_closure_param_depth: std::collections::HashMap<String, usize>,
     /// Names a type annotation in this file can refer to: items declared here and `use` imports.
     pub(crate) file_scope_type_names: HashSet<String>,
+    /// The targets of the `type` aliases this file declares (`type Tally = Held<int>`), by name.
+    pub(crate) file_type_aliases: std::collections::HashMap<String, Type>,
+    /// Which named types hold a WJ `int`, as far as asked (`int_held_by_type`).
+    pub(crate) types_holding_int:
+        std::cell::RefCell<std::collections::HashMap<String, Option<bool>>>,
     /// True when the file has a glob import or nested `mod` (name scope is not tracked precisely).
     pub(crate) file_scope_is_open: bool,
     /// Type names imported from another crate (`use dep::Type`); whether they implement `Serialize` is unknown.
@@ -134,6 +141,8 @@ impl<'ast> CodeGenerator<'ast> {
         idiom.entry_function = crate::module_system::script_modules::entry_function(&program.items)
             .map(|main| main.name.clone());
         idiom.file_scope_is_open = false;
+        idiom.file_type_aliases.clear();
+        idiom.types_holding_int.borrow_mut().clear();
         idiom.imported_std_fn_names.clear();
         for item in &program.items {
             if let Item::Use { path, alias: None, .. } = item {
@@ -151,7 +160,11 @@ impl<'ast> CodeGenerator<'ast> {
                 Item::Trait { decl, .. } => {
                     idiom.file_scope_type_names.insert(decl.name.clone());
                 }
-                Item::TypeAlias { name, .. } | Item::BoundAlias { name, .. } => {
+                Item::TypeAlias { name, target, .. } => {
+                    idiom.file_scope_type_names.insert(name.clone());
+                    idiom.file_type_aliases.insert(name.clone(), target.clone());
+                }
+                Item::BoundAlias { name, .. } => {
                     idiom.file_scope_type_names.insert(name.clone());
                 }
                 Item::Use { path, alias, .. } => {

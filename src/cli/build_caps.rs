@@ -46,6 +46,7 @@ pub fn prepare(program: &Program, path: &Path, library: bool) -> Result<Option<G
     if a.grants.app.is_none() && !a.grants.enforce_deps {
         return Ok(None); // no [capabilities], no lock file: nothing to enforce
     }
+    crate::test_runner::session::share_caches();
     let checked = check::check_program(program, &CheckOptions::default());
     let source_of = |f: &str| checked.sources.get(f).cloned();
     let mut errors = 0;

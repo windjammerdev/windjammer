@@ -41,6 +41,8 @@ fn icc(op: BinaryOp, signed: bool) -> Option<IntCC> {
 /// A place a statement stores to: a `Vec` element, a field of one, or a field of a struct local.
 enum Target {
     Index(usize, Elem, Val),
+    /// `v[i][j]` (`grid.rs`).
+    Grid(super::grid::Cell),
     IndexField(usize, Shape, Val, &'static str, Option<(usize, &'static str)>),
     Field(usize, Shape, &'static str),
     /// `v[i].a.f`, `a` a struct field of the element: (slot, element shape, index, `a`, `f`).
@@ -477,38 +479,48 @@ impl Lo<'_, '_> {
             return None;
         }
         if let Some(t) = IntTy::from_type(&ty) {
-            if !int_ok(t) || t == IntTy::Lit {
-                return None;
-            }
-            let r = match v.ty {
-                Ty::Int(_) if t.bits() == 64 => v.v,
-                Ty::Int(_) => {
-                    let narrow = types::Type::int(t.bits() as u16)?;
-                    let r = self.b.ins().ireduce(narrow, v.v);
-                    if t.signed() {
-                        self.b.ins().sextend(types::I64, r)
-                    } else {
-                        self.b.ins().uextend(types::I64, r)
-                    }
-                }
-                Ty::Flt(_) if unsigned_repr(t) => self.b.ins().fcvt_to_uint_sat(types::I64, v.v),
-                Ty::Flt(_) if full_i64(t) => self.b.ins().fcvt_to_sint_sat(types::I64, v.v),
-                Ty::Flt(_) if t.signed() => {
-                    let s = self.b.ins().fcvt_to_sint_sat(types::I64, v.v);
-                    let (lo, hi) = (self.k(t.min() as i64), self.k(t.max() as i64));
-                    let s = self.b.ins().smax(s, lo);
-                    self.b.ins().smin(s, hi)
-                }
-                Ty::Flt(_) => {
-                    let u = self.b.ins().fcvt_to_uint_sat(types::I64, v.v);
-                    let hi = self.k(t.max() as i64);
-                    self.b.ins().umin(u, hi)
-                }
-                Ty::Bool => self.b.ins().uextend(types::I64, v.v),
-            };
-            return Some(Val::of(r, Ty::Int(t)));
+            return self.cast_int(v, t);
         }
-        match type_is_float(&ty) {
+        self.cast_float(v, &ty)
+    }
+
+    /// `v as t`, `t` an integer type.
+    fn cast_int(&mut self, v: Val, t: IntTy) -> Option<Val> {
+        if !int_ok(t) || t == IntTy::Lit {
+            return None;
+        }
+        let r = match v.ty {
+            Ty::Int(_) if t.bits() == 64 => v.v,
+            Ty::Int(_) => {
+                let narrow = types::Type::int(t.bits() as u16)?;
+                let r = self.b.ins().ireduce(narrow, v.v);
+                if t.signed() {
+                    self.b.ins().sextend(types::I64, r)
+                } else {
+                    self.b.ins().uextend(types::I64, r)
+                }
+            }
+            Ty::Flt(_) if unsigned_repr(t) => self.b.ins().fcvt_to_uint_sat(types::I64, v.v),
+            Ty::Flt(_) if full_i64(t) => self.b.ins().fcvt_to_sint_sat(types::I64, v.v),
+            Ty::Flt(_) if t.signed() => {
+                let s = self.b.ins().fcvt_to_sint_sat(types::I64, v.v);
+                let (lo, hi) = (self.k(t.min() as i64), self.k(t.max() as i64));
+                let s = self.b.ins().smax(s, lo);
+                self.b.ins().smin(s, hi)
+            }
+            Ty::Flt(_) => {
+                let u = self.b.ins().fcvt_to_uint_sat(types::I64, v.v);
+                let hi = self.k(t.max() as i64);
+                self.b.ins().umin(u, hi)
+            }
+            Ty::Bool => self.b.ins().uextend(types::I64, v.v),
+        };
+        Some(Val::of(r, Ty::Int(t)))
+    }
+
+    /// `v as ty`, `ty` a float type.
+    fn cast_float(&mut self, v: Val, ty: &Type) -> Option<Val> {
+        match type_is_float(ty) {
             Some(FloatTy::F64) => {
                 let r = match v.ty {
                     Ty::Int(t) if unsigned_repr(t) => self.b.ins().fcvt_from_uint(types::F64, v.v),
@@ -587,7 +599,7 @@ impl Lo<'_, '_> {
     }
 
     /// The walker's `retag` of `x = v` where `x` has type `old`: a literal keeps the old width.
-    fn retag(&mut self, old: Ty, v: Val) -> Option<Val> {
+    pub(super) fn retag(&mut self, old: Ty, v: Val) -> Option<Val> {
         Some(match (old, v.ty) {
             (Ty::Int(ot), Ty::Int(IntTy::Lit)) if ot != IntTy::Lit => {
                 // a literal that does not fit stays a literal: that is the closure engine's
@@ -637,6 +649,16 @@ impl Lo<'_, '_> {
         Some(Val::of(r, v.ty))
     }
 
+    /// An argument a std method stores, converted where the compiled program converts it (`compiled_facts.rs`, stored
+    /// widths).
+    pub(super) fn stored_arg(&mut self, e: E) -> Option<Val> {
+        let v = self.expr(e)?;
+        match (self.it.stored_width_at(e), v.ty) {
+            (Some(t), Ty::Int(_)) => self.cast_int(v, t),
+            _ => Some(v),
+        }
+    }
+
     /// An expression statement: `v.push(x)` on a `Vec` local, `m.insert(k, x)` on a map local.
     pub(super) fn effect(&mut self, e: E) -> Option<()> {
         if let Some(r) = self.map_insert(e) {
@@ -647,11 +669,20 @@ impl Lo<'_, '_> {
         if method != "push" {
             return None;
         }
-        let Bind::Handle(slot, Class::Vec(_)) = self.lookup(name)?.clone() else { return None };
-        let x = self.expr(arg)?;
+        let Bind::Handle(slot, Class::Vec(elem)) = self.lookup(name)?.clone() else {
+            return None;
+        };
+        let x = self.stored_arg(arg)?;
+        // an untyped literal pushed among typed elements is one of them, as it is for the packing (`Packed::put`)
+        let x = match (&elem, x.ty) {
+            (Elem::Scalar(t), Ty::Int(IntTy::Lit) | Ty::Flt(FloatTy::Lit)) => self.retag(*t, x)?,
+            _ => x,
+        };
         let bits = self.to_bits(x.v, x.ty);
-        let inline = self.pushfunnel && self.loops.last().is_some_and(|l| l.push_ok) && !self.it.fast_off("pushinl");
-        let size = if inline { rt::push_elem(x.ty) } else { None };
+        let inline = self.pushfunnel
+            && self.loops.last().is_some_and(|l| l.push_ok)
+            && !self.it.fast_off("pushinl");
+        let size = if inline { rt::view_elem(x.ty) } else { None };
         let s = self.k(slot as i64);
         let Some(size) = size else {
             let t = self.k(code(x.ty));
@@ -707,6 +738,23 @@ impl Lo<'_, '_> {
             _ => None,
         };
         Some(match e {
+            Expression::Index {
+                object:
+                    Expression::Index {
+                        object,
+                        index: outer,
+                        ..
+                    },
+                index: inner,
+                ..
+            } => {
+                let (slot, Class::Vec(Elem::Row(ty))) = handle(self, object)? else {
+                    return None;
+                };
+                let (i, j) = (self.expr(outer)?, self.expr(inner)?);
+                matches!((i.ty, j.ty), (Ty::Int(_), Ty::Int(_))).then_some(())?;
+                Target::Grid(self.grid_cell(slot, ty, i, j))
+            }
             Expression::Index { object, index, .. } => {
                 let (slot, Class::Vec(elem)) = handle(self, object)? else { return None };
                 let i = self.expr(index)?;
@@ -753,6 +801,7 @@ impl Lo<'_, '_> {
                     _ => (helper(self), *ty),
                 }
             }
+            Target::Grid(at) => (self.grid_load(at), at.ty),
             Target::IndexField(slot, shape, i, f, var) => {
                 let (hint, ty) = shape.field(f)?;
                 let id = shape.fields[hint].0.as_ptr() as i64;
@@ -835,6 +884,9 @@ impl Lo<'_, '_> {
     /// `=` (the helper `retag`s) of `x` into a target.
     fn store(&mut self, t: &Target, x: Val) -> Option<()> {
         self.f32ops |= x.ty == Ty::Flt(FloatTy::F32);
+        if let Target::Grid(at) = t {
+            return self.grid_store(at, x);
+        }
         let bits = self.to_bits(x.v, x.ty);
         let xt = self.k(code(x.ty));
         match t {
@@ -883,6 +935,7 @@ impl Lo<'_, '_> {
                     helper(self)
                 }
             }
+            Target::Grid(_) => return None, // above
             Target::Field(slot, shape, f) => {
                 let hint = shape.fields.iter().position(|(n, _)| &**n == *f)?;
                 let id = shape.fields[hint].0.as_ptr() as i64;
@@ -891,6 +944,18 @@ impl Lo<'_, '_> {
             }
         }
         Some(())
+    }
+
+    /// Count an access machine code made in place (`FastHits`). Only a run that prints the counts pays for it: each is
+    /// a load and a store of one address, and a chain of them is the slowest part of a tight loop.
+    pub(super) fn count_hit(&mut self, at: i32) {
+        if !self.it.jit_debug {
+            return;
+        }
+        let flags = cranelift_codegen::ir::MemFlags::trusted();
+        let n = self.b.ins().load(types::I64, flags, self.ctx, at);
+        let n = self.b.ins().iadd_imm(n, 1);
+        self.b.ins().store(flags, n, self.ctx, at);
     }
 
     /// `v[i]` of a packed vector: when the slot's view (`rt::View`, store or read; the helper fills a read one) has this
@@ -914,13 +979,19 @@ impl Lo<'_, '_> {
         self.b.switch_to_block(fast);
         self.b.seal_block(fast);
         // test-only mutant `viewreadidx` (debug builds): every element read at index 0 (inside the vector)
-        let k = if mutant(self.it, "viewreadidx") { self.b.ins().iconst(types::I64, 0) } else { i.v };
+        let k = if mutant(self.it, "viewreadidx") {
+            self.b.ins().iconst(types::I64, 0)
+        } else {
+            i.v
+        };
         let off = self.b.ins().imul_imm(k, size);
         let addr = self.b.ins().iadd(ptr, off);
-        let x = if size == 1 { self.b.ins().uload8(types::I64, flags, addr, 0) } else { self.b.ins().load(types::I64, flags, addr, 0) };
-        let n = self.b.ins().load(types::I64, flags, self.ctx, rt::VIEW_READS);
-        let n = self.b.ins().iadd_imm(n, 1);
-        self.b.ins().store(flags, n, self.ctx, rt::VIEW_READS);
+        let x = if size == 1 {
+            self.b.ins().uload8(types::I64, flags, addr, 0)
+        } else {
+            self.b.ins().load(types::I64, flags, addr, 0)
+        };
+        self.count_hit(rt::VIEW_READS);
         self.b.ins().jump(join, &[x.into()]);
         self.b.switch_to_block(slow);
         self.b.seal_block(slow);
@@ -956,9 +1027,7 @@ impl Lo<'_, '_> {
         } else {
             self.b.ins().store(flags, bits, addr, 0);
         }
-        let n = self.b.ins().load(types::I64, flags, self.ctx, rt::VIEW_STORES);
-        let n = self.b.ins().iadd_imm(n, 1);
-        self.b.ins().store(flags, n, self.ctx, rt::VIEW_STORES);
+        self.count_hit(rt::VIEW_STORES);
         self.b.ins().jump(join, &[]);
         self.b.switch_to_block(slow);
         self.b.seal_block(slow);

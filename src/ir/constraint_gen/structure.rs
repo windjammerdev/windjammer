@@ -63,15 +63,49 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         }
     }
 
-    /// `v[i]` is an element of `v`; `v[a..b]` has `v`'s elements.
-    pub(super) fn index_parts(&mut self, object: ConstraintVar, index: &Expression<'ast>, result: ConstraintVar) {
-        if matches!(index, Expression::Range { .. }) {
-            let e = self.cs.fresh_var();
-            self.part(object, Part::Elem, e, "NUM-ELEMENT");
-            self.part(result, Part::Elem, e, "NUM-ELEMENT");
-        } else {
-            self.part(object, Part::Elem, result, "NUM-ELEMENT");
+    /// `v[i]` is an element of `v`; `v[a..b]` has `v`'s elements; `map[key]` is the value at a key of the map's key type.
+    pub(super) fn walk_index(&mut self, object: &Expression<'ast>, index: &Expression<'ast>) -> ConstraintVar {
+        let obj_var = self.walk_expression(object);
+        let result = self.cs.fresh_var();
+        // NUM-USIZE (ADR-0028): an index (or a slice bound) is an index use.
+        let idx_var = match index {
+            Expression::Range { start, end, .. } => {
+                let s = self.walk_expression(start);
+                let e = self.walk_expression(end);
+                self.cs.add_because(Constraint::TypeEquals(s, e), tagged("TY-UNIFY"));
+                let elem = self.cs.fresh_var();
+                self.part(obj_var, Part::Elem, elem, "NUM-ELEMENT");
+                self.part(result, Part::Elem, elem, "NUM-ELEMENT");
+                s
+            }
+            key if self.is_map(object) => {
+                let key_var = self.walk_expression(key);
+                self.part(obj_var, Part::Key, key_var, "NUM-ELEMENT");
+                self.part(obj_var, Part::Value, result, "NUM-ELEMENT");
+                return result;
+            }
+            other => {
+                let i = self.walk_expression(other);
+                self.part(obj_var, Part::Elem, result, "NUM-ELEMENT");
+                i
+            }
+        };
+        self.cs.add_because(Constraint::IsNumeric(idx_var), tagged("NUM-INDEX"));
+        self.index_uses.push(idx_var);
+        self.index_conversion_site(object, index, idx_var);
+        self.cs.add_because(
+            Constraint::PrefersUsize(idx_var),
+            origin("NUM-USIZE", "an index: an index class unless a width is declared", &index.location()),
+        );
+        result
+    }
+
+    fn is_map(&self, object: &Expression<'ast>) -> bool {
+        let mut shape = self.surface_shape(object);
+        while let Some(Type::Reference(inner) | Type::MutableReference(inner)) = shape {
+            shape = Some(*inner);
         }
+        matches!(shape, Some(Type::Parameterized(n, args)) if args.len() == 2 && crate::typing::core_surface::is_map_container(&n))
     }
 
     /// `|a, (b, c)| body`: each parameter is bound in the closure's scope and is the closure's parameter part; the
@@ -104,9 +138,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             return var;
         }
         match p.split_once(':') {
-            Some((name, _written_type)) => {
+            Some((name, written_type)) => {
                 let v = self.bind_name(name.trim());
-                self.numeric_unmodelled.unknown_fields.push(v);
+                self.type_closure_parameter(v, written_type.trim());
                 v
             }
             None => self.bind_name(p.trim()),
@@ -122,8 +156,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         for arm in arms {
             self.scopes.push(HashMap::new());
             let pv = self.bind_pattern(&arm.pattern);
-            if let Some(t) = &scrutinee_ty {
-                self.record_pattern_static_types(&arm.pattern, t);
+            if let Some(t) = scrutinee_ty.clone().filter(|t| !matches!(numeric::strip_refs(t), Type::Infer) && !numeric::is_self_type(numeric::strip_refs(t))).or_else(|| value_types::enum_of_variant(&arm.pattern)) {
+                self.record_pattern_static_types(&arm.pattern, &t);
             }
             self.cs.add_because(Constraint::TypeEquals(pv, value), tagged("TY-UNIFY"));
             if let Some(guard) = arm.guard {
@@ -150,7 +184,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// The static types of the names a pattern binds against a value of declared type `ty` (`Some(r)` against an
     /// `Option<Rect>` binds a `Rect`), so a field read on a binding has the field's declared type.
-    fn record_pattern_static_types(&mut self, pattern: &Pattern<'ast>, ty: &Type) {
+    pub(super) fn record_pattern_static_types(&mut self, pattern: &Pattern<'ast>, ty: &Type) {
         let ty = match ty {
             Type::Reference(t) | Type::MutableReference(t) => &**t,
             other => other,
@@ -160,6 +194,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 if let Some(v) = self.scopes.last().and_then(|s| s.get(n)).copied() {
                     if !super::numeric::contains_unfixed(ty) {
                         self.var_static_types.insert(v, ty.clone());
+                        self.settle_binding(v, ty);
                     }
                 }
             }
@@ -175,6 +210,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     _ => {}
                 }
             }
+            (Pattern::EnumVariant(name, binding), Type::Parameterized(..) | Type::Custom(_)) => self.record_variant_static_types(name, binding, ty),
             (Pattern::Tuple(pats), Type::Tuple(ts)) if pats.len() == ts.len() => {
                 for (p, t) in pats.iter().zip(ts) {
                     self.record_pattern_static_types(p, t);
@@ -255,7 +291,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let base = declared
                 .as_ref()
                 .and_then(|d| d.get(&key))
-                .map(parser_type_to_base_type)
+                .map(|t| self.declared_base(t))
                 .filter(|b| *b != BaseType::Inferred && !crate::ir::constraints::contains_named(b));
             match base {
                 Some(b) => {
@@ -554,7 +590,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// `S { f: v }`: `v` has field `f`'s declared type; a field of a struct the walk cannot see is opaque.
     pub(super) fn type_struct_literal_field(&mut self, struct_name: &str, field: &str, v: ConstraintVar) {
-        let declared = self.struct_field_types.and_then(|f| f.get(struct_name)).and_then(|fs| fs.get(field)).map(parser_type_to_base_type);
+        // A `type` alias is a synonym (SPEC-ITEM-006, ADR-0051 D3): the field's width is its target's.
+        let declared = self
+            .struct_field_types
+            .and_then(|f| f.get(struct_name))
+            .and_then(|fs| fs.get(field))
+            .map(|ty| self.declared_base(ty));
         match declared {
             Some(base) if base != BaseType::Inferred => {
                 self.note_opaque_formal(&base, v);
@@ -590,7 +631,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         result: ConstraintVar,
     ) -> bool {
         let Some(method) = operator_method(op) else { return false };
-        let Some(Type::Custom(type_name)) = self.static_type(left) else { return false };
+        let Some(Type::Custom(type_name) | Type::Parameterized(type_name, _)) = self.static_type(left) else { return false };
         let Some(mut sig) = self.resolve_type_member(&type_name, method, 1).cloned() else { return false };
         // A type with several impls of one operator (`Mul<f32>` and `Mul<V>`): the right operand's declared type
         // (or, for a literal, its class) selects the impl whose parameter types it.
@@ -608,7 +649,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 match (&operand, literal) {
                     (Some(t), _) => *t == rhs,
                     (None, Some(float)) => {
-                        let b = parser_type_to_base_type(&rhs);
+                        let b = self.declared_base(&rhs);
                         if float { matches!(b, BaseType::F32 | BaseType::F64) } else { crate::ir::solver::is_integer_type(&b) }
                     }
                     (None, None) => false,
@@ -622,12 +663,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let Some(rhs) = sig.formal_param_type(sig.arg_param_index(0)).or_else(|| sig.param_types.get(sig.arg_param_index(0))).cloned() else {
             return false;
         };
-        let rhs = parser_type_to_base_type(&rhs);
+        let rhs = self.declared_base(&rhs);
         if rhs != BaseType::Inferred {
             self.cs.add_because(Constraint::TypeIs(r, rhs.clone()), tagged("NUM-OPERATOR-IMPL"));
             emit_numeric_class_constraint(&mut self.cs, r, &rhs);
         }
-        if let Some(ret) = sig.return_type.as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred) {
+        if let Some(ret) = sig.return_type.as_ref().map(|t| self.declared_base(t)).filter(|b| *b != BaseType::Inferred) {
             self.cs.add_because(Constraint::TypeIs(result, ret), tagged("NUM-OPERATOR-IMPL"));
         }
         true
@@ -638,7 +679,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn operator_impl_result(&self, op: &BinaryOp, left: &Expression<'ast>) -> Option<Type> {
         let method = operator_method(op)?;
         let receiver = self.static_type(left)?;
-        let Type::Custom(_) = &receiver else { return None };
+        let (Type::Custom(_) | Type::Parameterized(..)) = &receiver else { return None };
         self.user_method_return(&receiver, method, 1)
     }
 }
@@ -715,53 +756,22 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     }
 }
 
-/// A type with the file's `type` aliases replaced by their targets (`Pair<int>` with `type Pair<T> = (T, T)` is
-/// `(int, int)`), so the solver reads the structure an alias names.
-pub(crate) fn expand_aliases(ty: &Type, aliases: &std::collections::HashMap<String, (Vec<String>, Type)>) -> Type {
-    expand_aliases_depth(ty, aliases, 0)
-}
-
-fn expand_aliases_depth(ty: &Type, aliases: &std::collections::HashMap<String, (Vec<String>, Type)>, depth: usize) -> Type {
-    if depth > 8 || aliases.is_empty() {
-        return ty.clone();
+impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
+    /// A declared type as the solver sees it: a `type` alias is a synonym (SPEC-ITEM-006,
+    /// ADR-0051 D3), so its width is its target's. Every declared position (formal, return,
+    /// `let`, `const`, `static`, field, payload) reads its type through here.
+    pub(super) fn declared_base(&self, ty: &Type) -> BaseType {
+        parser_type_to_base_type(&self.expand_declared_aliases(ty))
     }
-    let rec = |t: &Type| expand_aliases_depth(t, aliases, depth + 1);
-    match ty {
-        Type::Custom(n) => match aliases.get(n) {
-            Some((params, target)) if params.is_empty() => rec(target),
-            _ => ty.clone(),
-        },
-        Type::Parameterized(n, args) => match aliases.get(n) {
-            Some((params, target)) if params.len() == args.len() => {
-                let args: Vec<Type> = args.iter().map(rec).collect();
-                rec(&substitute_params(target, params, &args))
-            }
-            _ => Type::Parameterized(n.clone(), args.iter().map(rec).collect()),
-        },
-        Type::Vec(x) => Type::Vec(Box::new(rec(x))),
-        Type::Option(x) => Type::Option(Box::new(rec(x))),
-        Type::Reference(x) => Type::Reference(Box::new(rec(x))),
-        Type::MutableReference(x) => Type::MutableReference(Box::new(rec(x))),
-        Type::Array(x, n) => Type::Array(Box::new(rec(x)), *n),
-        Type::Result(a, b) => Type::Result(Box::new(rec(a)), Box::new(rec(b))),
-        Type::Tuple(xs) => Type::Tuple(xs.iter().map(rec).collect()),
-        other => other.clone(),
-    }
-}
 
-fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
-    let sub = |x: &Type| substitute_params(x, params, args);
-    match t {
-        Type::Custom(n) | Type::Generic(n) => params.iter().position(|p| p == n).map_or_else(|| t.clone(), |i| args[i].clone()),
-        Type::Parameterized(n, xs) => Type::Parameterized(n.clone(), xs.iter().map(sub).collect()),
-        Type::Vec(x) => Type::Vec(Box::new(sub(x))),
-        Type::Option(x) => Type::Option(Box::new(sub(x))),
-        Type::Reference(x) => Type::Reference(Box::new(sub(x))),
-        Type::MutableReference(x) => Type::MutableReference(Box::new(sub(x))),
-        Type::Array(x, n) => Type::Array(Box::new(sub(x)), *n),
-        Type::Result(a, b) => Type::Result(Box::new(sub(a)), Box::new(sub(b))),
-        Type::Tuple(xs) => Type::Tuple(xs.iter().map(sub).collect()),
-        other => other.clone(),
+    /// `ty` with its aliases replaced by their targets, each resolved in this function's module and imports
+    /// (`type_alias::expand_aliases`).
+    pub(super) fn expand_declared_aliases(&self, ty: &Type) -> Type {
+        expand_aliases(
+            ty,
+            &self.analyzed.type_aliases,
+            AliasScope::of_function(self.analyzed),
+        )
     }
 }
 

@@ -74,7 +74,7 @@ pub use crate::parser::ast::*;
 // ============================================================================
 
 /// A structured diagnostic emitted during parsing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseWarning {
     pub message: String,
     pub file: Option<String>,

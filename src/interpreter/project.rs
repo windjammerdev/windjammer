@@ -296,6 +296,16 @@ impl Interpreter {
         for (m, block) in impls {
             self.register_impl(m, block);
         }
+        for (receiver, ty) in resolved.calls.iter().filter_map(|c| c.receiver.as_ref()) {
+            let Some(crate::resolve::ReceiverTy::Def(ty)) = ty else {
+                continue;
+            };
+            let d = resolved.collected.defs.get(*ty);
+            if let Some(&m) = module_ids.get(&d.module) {
+                self.receiver_types
+                    .insert(receiver.0, self.declared_type_key(m, &d.name));
+            }
+        }
         // methods a package adds to another package's type: the rule `wj check` applies (WJ0223, WJ0015), at load
         self.note_extension_imports(&resolved, &module_ids);
         if let Some(x) = resolved.extension_calls.first() {
@@ -311,7 +321,7 @@ impl Interpreter {
             ));
         }
         let project_crates: Vec<&str> = [self.own_crate.as_deref(), self.root_crate.as_deref()].into_iter().flatten().collect();
-        packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root))?;
+        packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root)).map_err(|e| *e)?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
         let mut deferred = std::mem::take(&mut self.unserved_calls);
@@ -319,7 +329,22 @@ impl Interpreter {
         let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
-        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &mut deferred);
+        // read only when a glob-reached name is about to be reported (the manifest and its surfaces are not cheap)
+        let first_file = all.first().map(|f| f.file.clone());
+        let surface = |krate: &str, name: &str| {
+            use super::preflight::Surface;
+            let root = first_file.as_deref().and_then(|f| f.parent()).and_then(crate::module_system::project::find_manifest_dir);
+            let crates = root.map(|r| crate::package::rust_surface::load(&r, crate::package::Entry::Test));
+            match crates.as_ref().and_then(|c| c.surfaces.iter().find(|s| s.crate_name == krate)) {
+                None => Surface::NoSurface,
+                // an invalid surface (WJ0050) may be missing names it meant to declare: no verdict from it
+                Some(s) if !s.problems.is_empty() => Surface::NoSurface,
+                // `skipped` lists the functions a generated surface could not map: they exist (as `wj check` also counts them)
+                Some(s) if s.fns.iter().any(|f| f.name == name) || s.types.iter().any(|t| t == name) || s.skipped.iter().any(|(n, _)| n == name) => Surface::Declared,
+                Some(_) => Surface::Absent,
+            }
+        };
+        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &surface, &mut deferred);
         self.unserved_calls = deferred;
         checked?;
         self.finish_registration()
@@ -400,6 +425,11 @@ impl Interpreter {
             for (index, u) in scope.uses.iter().enumerate() {
                 let segs = &u.segments;
                 let found: Vec<Found> = c.resolve_own_use(*mdef, index);
+                // a path into a package the program has (its own crate name, a dependency) that dead-ends inside it
+                // is not a std/builtin path: an unresolved import here, not a function value later
+                if !found.iter().any(|f| matches!(f, Found::Def(_))) && found.iter().any(|f| matches!(f, Found::External(p) if p.len() > 1 && (c.own_name.as_ref() == p.first() || p.first().is_some_and(|n| self.dep_crates.contains(n))))) {
+                    return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
+                }
                 let defs: Vec<&Def> = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None }).collect();
                 match &u.binding {
                     crate::resolve::Binding::Named(local) => {
@@ -432,12 +462,20 @@ impl Interpreter {
                         }
                     }
                     crate::resolve::Binding::Glob => {
+                        // the last name of the path is missing from a module the program has
+                        if found.is_empty() {
+                            return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
+                        }
                         for f in &found {
                             if let Found::External(p) = f {
                                 if p.first().is_some_and(|s| s == "std" || s == "core" || s == "alloc") {
                                     self.modules[m].std_globs.push(p.join("::"));
                                 }
                             }
+                        }
+                        // the glob as written: the module preflight records a bare call through it under (`only_through_glob`)
+                        if found.iter().any(|f| matches!(f, Found::External(p) if !p.first().is_some_and(|s| s == "std" || s == "core" || s == "alloc"))) {
+                            self.modules[m].crate_globs.push(u.segments.join("::"));
                         }
                         for d in defs.iter().filter(|d| matches!(d.kind, DefKind::Module | DefKind::Enum)) {
                             self.bind_glob(c, ids, d, m, *mdef);

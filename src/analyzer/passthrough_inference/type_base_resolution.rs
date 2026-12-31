@@ -90,6 +90,9 @@ impl<'ast> Analyzer<'ast> {
         if let Some(base) = self.infer_receiver_type_base(object, func) {
             return format!("{}::{}", base, method);
         }
+        if self.receiver_is_value(object) {
+            return method.to_string();
+        }
         // Untyped path receiver: `strings.len` / `crate::util.helper` → qualified free fn.
         if let Some(prefix) = self.extract_function_name(object) {
             return format!("{}::{}", prefix, method);
