@@ -96,6 +96,14 @@ impl<'ast> CodeGenerator<'ast> {
         self.stdlib_type_rust_paths.extend(paths);
     }
 
+    /// Share the stdlib `const string` names a caller already scanned, so `generate_program` does not scan again.
+    pub fn set_stdlib_string_consts(
+        &mut self,
+        names: Option<std::sync::Arc<std::collections::HashSet<String>>>,
+    ) {
+        self.shared_stdlib_string_consts = names;
+    }
+
     /// Set analyzed trait methods (used for trait signature inference from impls)
     pub fn set_analyzed_trait_methods(
         &mut self,

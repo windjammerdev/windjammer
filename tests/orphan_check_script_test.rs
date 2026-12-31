@@ -79,6 +79,77 @@ fn file_named_by_a_runner_is_reached() {
 }
 
 #[test]
+fn cargo_test_target_path_reaches_a_helper_dir_file() {
+    if !ecosystem_present() {
+        return;
+    }
+    for table in ["test", "bench", "example"] {
+        let toml = format!("[[{table}]]\nname = \"solo\"\npath = \"tests/common/solo.rs\" # runner\n");
+        let repo = repo_with(&[("tests/common/solo.rs", ""), ("tests/a_test.rs", ""), ("Cargo.toml", &toml)]);
+        let (ok, text) = run(repo.path());
+        assert!(ok, "{table}: {text}");
+    }
+}
+
+#[test]
+fn cargo_comment_mentioning_the_path_does_not_reach_it() {
+    if !ecosystem_present() {
+        return;
+    }
+    let repo = repo_with(&[
+        ("tests/common/solo.rs", ""),
+        ("tests/a_test.rs", ""),
+        ("Cargo.toml", "# tests/common/solo.rs is run by hand\n[package]\nname = \"x\"\n"),
+    ]);
+    let (ok, text) = run(repo.path());
+    assert!(!ok && text.contains("tests/common/solo.rs"), "{text}");
+}
+
+#[test]
+fn cargo_commented_out_path_line_does_not_reach_it() {
+    if !ecosystem_present() {
+        return;
+    }
+    let repo = repo_with(&[
+        ("tests/common/solo.rs", ""),
+        ("tests/a_test.rs", ""),
+        ("Cargo.toml", "[[test]]\nname = \"solo\"\n# path = \"tests/common/solo.rs\"\n"),
+    ]);
+    let (ok, text) = run(repo.path());
+    assert!(!ok && text.contains("tests/common/solo.rs"), "{text}");
+}
+
+#[test]
+fn cargo_path_to_same_basename_elsewhere_does_not_reach_it() {
+    if !ecosystem_present() {
+        return;
+    }
+    let repo = repo_with(&[
+        ("tests/common/solo.rs", ""),
+        ("tests/a_test.rs", ""),
+        ("tests/other/solo.rs", ""),
+        ("Cargo.toml", "[[test]]\nname = \"solo\"\npath = \"tests/other/solo.rs\"\n"),
+    ]);
+    let (ok, text) = run(repo.path());
+    assert!(!ok && text.contains("tests/common/solo.rs"), "{text}");
+    assert!(!text.contains("tests/other/solo.rs"), "{text}");
+}
+
+#[test]
+fn cargo_path_under_a_non_target_table_does_not_reach_it() {
+    if !ecosystem_present() {
+        return;
+    }
+    let repo = repo_with(&[
+        ("tests/common/solo.rs", ""),
+        ("tests/a_test.rs", ""),
+        ("Cargo.toml", "[package.metadata.x]\npath = \"tests/common/solo.rs\"\n"),
+    ]);
+    let (ok, text) = run(repo.path());
+    assert!(!ok && text.contains("tests/common/solo.rs"), "{text}");
+}
+
+#[test]
 fn consumes_glob_reaches_files_in_one_directory_only() {
     if !ecosystem_present() {
         return;

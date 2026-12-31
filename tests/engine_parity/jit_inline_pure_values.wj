@@ -1,6 +1,6 @@
 // Pure helpers called in expression position inside hot loops: a vector read (float), integer arithmetic, an f32
-// result, a struct passed by value, two vectors in one expression. With WJ_JIT_INLINE_STEP each call is lowered into
-// the loop's machine code (`jit/inline_pure.rs`); the output must be the walker's.
+// result, a struct passed by value, two vectors in one expression. Each call is lowered into
+// the loop's machine code by default (`jit/inline_pure.rs`); the output must be the walker's.
 struct P {
     x: float,
     y: float,

@@ -6,7 +6,7 @@ items) to a minimal one that still triggers the same bug, then anonymizes it so 
 
 ## Inputs/Outputs
 In: a project directory or `.wj` file, an oracle (`rustc-error E0308[:regex]`, `panic`/`crash`, `miscompile`,
-`cmd '<shell>'`), output dir, budgets (`--max-steps`, `--time-budget`), `--jobs`, `--seed`.
+`engines-disagree`, `cmd '<shell>'`), output dir, budgets (`--max-steps`, `--time-budget`), `--jobs`, `--seed`.
 Out: the minimal anonymized project, `repro.md` (oracle, reproduce command, files/lines before/after), and a
 resumable state directory `<out>.reduce-state/` (un-anonymized; keep it private).
 

@@ -1713,8 +1713,10 @@ impl<'ast> CodeGenerator<'ast> {
             &self.emitted_rust_ref_formals,
             &self.current_function_params,
         );
-        let Expression::Identifier { name, .. } = value else { return };
-        if !string_utilities::demoted_wj_text_param_emits_rust_str_ref_extended(
+        let Expression::Identifier { name, .. } = value else {
+            return;
+        };
+        if !super::demoted_text_params::demoted_wj_text_param_emits_rust_str_ref_extended(
             name,
             &self.emitted_rust_ref_formals,
             Some(&self.str_ref_optimized_params),
