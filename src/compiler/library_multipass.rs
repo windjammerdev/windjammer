@@ -6,7 +6,6 @@ use crate::codegen::rust::generator::package_scope::PackageScope;
 use crate::codegen::rust::CodeGenerator;
 use crate::metadata::{metadata_function_sig_from_analyzer, CrateMetadata};
 use crate::parser::ast::core::Item;
-use crate::parser::Parser;
 // Legacy float/int inference replaced by UnifiedNumericInference
 use crate::CompilationTarget;
 use anyhow::Result;
@@ -54,7 +53,6 @@ fn refresh_mod_declarations_for_handwritten_rs(
 /// Remove shader files from parsed sources (uses upfront parse — no re-tokenize).
 fn filter_shader_files(
     sources: &mut Vec<(PathBuf, String)>,
-    parsers: &mut Vec<Parser>,
     parsed_programs: &mut Vec<crate::parser::Program<'static>>,
 ) -> (HashMap<PathBuf, HashSet<String>>, usize) {
     let mut filtered_modules_by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
@@ -143,7 +141,6 @@ fn filter_shader_files(
         for i in (0..sources.len()).rev() {
             if drop_mask[i] {
                 sources.remove(i);
-                parsers.remove(i);
                 parsed_programs.remove(i);
             }
         }
@@ -188,9 +185,41 @@ fn source_base(base_path: &Path) -> PathBuf {
 }
 
 /// TDD FIX: Build library with global multi-pass analysis
+/// Every source's program, from `db`: a file whose text is the same as in the database's previous build reuses
+/// that parse; the cross-file passes always run on every file. Parser diagnostics go to `deferred_lint_errors`.
+fn parse_upfront(
+    db: &mut crate::compiler_database::CompilerDatabase,
+    sources: &[(PathBuf, String)],
+    deferred_lint_errors: &mut Vec<String>,
+) -> Result<Vec<crate::parser::Program<'static>>> {
+    let parse_runs_before = db.parse_runs();
+    let mut parsed_programs = Vec::with_capacity(sources.len());
+    for (file, source) in sources {
+        let outcome = db.parse(file, source);
+        let program = outcome
+            .result
+            .map_err(|e| anyhow::anyhow!("Parse error in {}: {}", file.display(), e))?;
+        if let Err(e) = super::emit_parser_warnings(&outcome.warnings) {
+            deferred_lint_errors.push(format!("{}", e));
+        }
+        parsed_programs.push(program);
+    }
+    if profiling_enabled() {
+        let reparsed = db.parse_runs() - parse_runs_before;
+        crate::neprintln!(
+            "[wj-profile] Parse upfront: {} of {} files parsed, {} reused",
+            reparsed,
+            sources.len(),
+            sources.len() - reparsed
+        );
+    }
+    Ok(parsed_programs)
+}
+
 /// Solves cross-file transitive mutability inference
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_library_multipass(
+    db: &mut crate::compiler_database::CompilerDatabase,
     wj_files: &[PathBuf],
     base_path: &Path,
     output: &Path,
@@ -246,23 +275,13 @@ pub(crate) fn build_library_multipass(
     let parse_start = Instant::now();
     // PERFORMANCE: Parse all files once upfront and reuse ASTs across all pipeline
     // phases. Shader filtering uses parsed ASTs (no duplicate tokenization).
-    let mut parsers: Vec<Parser> = Vec::with_capacity(sources.len());
-    let mut parsed_programs: Vec<crate::parser::Program<'static>> =
-        Vec::with_capacity(sources.len());
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    for (file, source) in &sources {
-        let (parser, program) = super::parse_wj_source(file, source)?;
-        if let Err(e) = super::emit_parser_warnings(&parser) {
-            deferred_lint_errors.push(format!("{}", e));
-        }
-        parsed_programs.push(program);
-        parsers.push(parser);
-    }
+    let mut parsed_programs = parse_upfront(db, &sources, &mut deferred_lint_errors)?;
     profile_phase(&report, "Parse upfront", parse_start);
 
     let shader_filter_start = Instant::now();
     let (filtered_modules_by_dir, shader_count) =
-        filter_shader_files(&mut sources, &mut parsers, &mut parsed_programs);
+        filter_shader_files(&mut sources, &mut parsed_programs);
     if shader_count > 0 {
         crate::neprintln!(
             "  Skipped {} shader file(s) from Rust pipeline (use WJSL target for GPU shaders)",

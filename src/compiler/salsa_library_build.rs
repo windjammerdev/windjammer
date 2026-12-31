@@ -1,7 +1,7 @@
-//! Salsa-backed library build entry point (default for `wj build --library`).
+//! Library build entry point (`wj build --library`, and any build of more than one file).
 //!
-//! Uses the incremental framework + optimized multipass pipeline.
-//! `CompilerConfig::legacy_multipass` forces the pre-Salsa path during transition.
+//! The build parses through the caller's [`CompilerDatabase`]: a file whose text has not changed since that
+//! database's previous build reuses its parse. The cross-file analysis passes run on every file each build.
 
 use crate::compiler::library_multipass::build_library_multipass;
 use crate::compiler_config::CompilerConfig;
@@ -12,13 +12,10 @@ use anyhow::Result;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Build a multi-file library using the Salsa-orchestrated pipeline.
-///
-/// Currently delegates to the optimized multipass builder with incremental
-/// analysis skipping. `CompilerDatabase` is initialized so per-file parse
-/// queries share infrastructure with the LSP (future: full per-query analyze).
+/// Build a multi-file library, then drop generated sibling modules that no longer have a source.
 #[allow(clippy::too_many_arguments)]
-pub fn build_library_salsa(
+pub fn build_library(
+    db: &mut CompilerDatabase,
     wj_files: &[PathBuf],
     base_path: &Path,
     output: &Path,
@@ -29,8 +26,8 @@ pub fn build_library_salsa(
     crate_metadata: CrateMetadata,
     config: &CompilerConfig,
 ) -> Result<()> {
-    let _db = CompilerDatabase::new();
-    build_library_multipass(
+    let built = build_library_multipass(
+        db,
         wj_files,
         base_path,
         output,
@@ -40,48 +37,7 @@ pub fn build_library_salsa(
         external_paths,
         crate_metadata,
         config,
-    )
-}
-
-/// Route library builds: Salsa path by default, legacy multipass on request.
-#[allow(clippy::too_many_arguments)]
-pub fn build_library(
-    wj_files: &[PathBuf],
-    base_path: &Path,
-    output: &Path,
-    target: CompilationTarget,
-    library: bool,
-    enable_lint: bool,
-    external_paths: &HashMap<String, PathBuf>,
-    crate_metadata: CrateMetadata,
-    config: &CompilerConfig,
-) -> Result<()> {
-    let built = if config.legacy_multipass {
-        crate::neprintln!("Using legacy multipass build (WJ_LEGACY_MULTIPASS=1)");
-        build_library_multipass(
-            wj_files,
-            base_path,
-            output,
-            target,
-            library,
-            enable_lint,
-            external_paths,
-            crate_metadata,
-            config,
-        )
-    } else {
-        build_library_salsa(
-            wj_files,
-            base_path,
-            output,
-            target,
-            library,
-            enable_lint,
-            external_paths,
-            crate_metadata,
-            config,
-        )
-    };
+    );
     if built.is_ok() {
         super::dependency_resolution::drop_unbuilt_sibling_modules(output, base_path, wj_files);
     }
