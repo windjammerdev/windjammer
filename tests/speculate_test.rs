@@ -63,3 +63,37 @@ fn speculate_is_rejected_with_compiled() {
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("cannot be used with"));
 }
+
+#[test]
+fn a_project_with_rust_crate_dependencies_is_not_built_ahead() {
+    let d = tempfile::tempdir().unwrap();
+    let f = program(d.path());
+    std::fs::write(
+        d.path().join("wj.toml"),
+        "[package]\nname = \"s\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n",
+    )
+    .unwrap();
+    let why = speculate::skip_reason(&f, &d.path().join("cache")).expect("skipped");
+    assert!(why.contains("Rust crate dependencies"), "{why}");
+}
+
+/// The build starts exactly when the machine has an idle core, whichever of the two holds while this runs.
+#[test]
+#[cfg(target_os = "linux")]
+fn only_a_busy_machine_holds_the_build_back() {
+    let d = tempfile::tempdir().unwrap();
+    let f = program(d.path());
+    let cores = std::thread::available_parallelism().unwrap().get() as f64;
+    let busy = || {
+        let text = std::fs::read_to_string("/proc/loadavg").unwrap();
+        text.split(' ').next().unwrap().parse::<f64>().unwrap() >= cores
+    };
+    for _ in 0..5 {
+        let before = busy();
+        let why = speculate::skip_reason(&f, &d.path().join("cache"));
+        if before == busy() {
+            assert_eq!(why, before.then(|| "the machine is busy".to_string()));
+            return;
+        }
+    }
+}

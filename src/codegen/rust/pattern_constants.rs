@@ -3,6 +3,7 @@
 //! a constant in scope is a constant, and only a name that is none can be an enum's variant. Where both are possible the
 //! type of the matched value tells them apart: `EMPTY: int` is no value of `Slot`, so a `Slot` is matched with the variant.
 
+use super::own_names::TakenOver;
 use super::CodeGenerator;
 use crate::parser::{Item, Program, Type};
 use crate::resolve::{
@@ -25,6 +26,8 @@ pub(crate) struct PackageConstants<'a> {
     constants: BTreeSet<String>,
     /// The names of the package's own enum variants.
     variants: BTreeSet<&'a str>,
+    /// The always-available names some file declares, imports or may import (`own_names.rs`).
+    taken_over: TakenOver,
 }
 
 fn walk_items<'p>(
@@ -42,29 +45,51 @@ fn walk_items<'p>(
     }
 }
 
+/// The module paths of a file: its own (empty) and those of its inline modules that have items.
+pub(super) fn inline_modules(program: &Program<'_>) -> Vec<Vec<String>> {
+    let mut inline = vec![Vec::new()];
+    walk_items(&program.items, &mut Vec::new(), &mut |path, item| {
+        if let Item::Mod { name, items, .. } = item {
+            if !items.is_empty() {
+                inline.push([path, std::slice::from_ref(name)].concat());
+            }
+        }
+    });
+    inline
+}
+
 impl<'a> PackageConstants<'a> {
-    /// `files` are the module path, the source and the program of each file of the build.
+    /// `files` are the module path, the source and the program of each file of the build; `is_std` tells std's own sources,
+    /// which declare the always-available names and take none over, from the program's.
     pub(crate) fn new<'p: 'a>(
         files: impl Iterator<Item = (Vec<String>, &'a std::path::Path, &'a Program<'p>)>,
+        is_std: impl Fn(&std::path::Path) -> bool,
     ) -> Self {
         let files: Vec<ParsedFile<'a>> = files
             .map(|(module, file, program)| ParsedFile::new(module, file.to_path_buf(), program))
             .collect();
         let (mut constants, mut variants) = (BTreeSet::<String>::new(), BTreeSet::new());
         let mut imports = Vec::new();
+        let mut taken_over = TakenOver::default();
         for file in &files {
             let program: &'a Program<'a> = file.program;
-            walk_items(&program.items, &mut Vec::new(), &mut |_, item| match item {
-                Item::Const { name, .. } => {
-                    constants.insert(name.clone());
+            let own = !is_std(&file.file);
+            walk_items(&program.items, &mut Vec::new(), &mut |_, item| {
+                if own {
+                    taken_over.note(item);
                 }
-                Item::Enum { decl, .. } => {
-                    variants.extend(decl.variants.iter().map(|v| v.name.as_str()))
+                match item {
+                    Item::Const { name, .. } => {
+                        constants.insert(name.clone());
+                    }
+                    Item::Enum { decl, .. } => {
+                        variants.extend(decl.variants.iter().map(|v| v.name.as_str()))
+                    }
+                    Item::Use { path, alias, .. } => {
+                        imports.extend(expand_use(path, alias, false, &None))
+                    }
+                    _ => {}
                 }
-                Item::Use { path, alias, .. } => {
-                    imports.extend(expand_use(path, alias, false, &None))
-                }
-                _ => {}
             });
         }
         // a renamed constant can be renamed again by the module that imports it
@@ -90,23 +115,30 @@ impl<'a> PackageConstants<'a> {
             scopes: OnceCell::new(),
             constants,
             variants,
+            taken_over,
         }
     }
 
-    fn scopes(&self) -> &Collected<'a> {
+    pub(super) fn taken_over(&self) -> &TakenOver {
+        &self.taken_over
+    }
+
+    pub(super) fn scopes(&self) -> &Collected<'a> {
         self.scopes.get_or_init(|| collect_scopes(&self.files))
     }
 }
 
 impl<'ast> CodeGenerator<'ast> {
     /// Record the constants in scope of the file at `module` whose name is also an enum variant's, one of the package or of
-    /// what it depends on (the variants registered so far).
+    /// what it depends on (the variants registered so far); and, from the same scopes, the always-available names the
+    /// file has taken over.
     pub(crate) fn set_pattern_constants(
         &mut self,
         package: &PackageConstants<'_>,
         module: &[String],
         program: &Program<'_>,
     ) {
+        self.set_own_names(package, module, program);
         let registered = self
             .enum_variant_types
             .keys()
@@ -126,16 +158,8 @@ impl<'ast> CodeGenerator<'ast> {
             .collect();
         let mut found = FileConstants::new();
         if !shared.is_empty() {
-            let mut inline = vec![Vec::new()];
-            walk_items(&program.items, &mut Vec::new(), &mut |path, item| {
-                if let Item::Mod { name, items, .. } = item {
-                    if !items.is_empty() {
-                        inline.push([path, std::slice::from_ref(name)].concat());
-                    }
-                }
-            });
             let scopes = Lookups::new(package.scopes());
-            for path in inline {
+            for path in inline_modules(program) {
                 let Some(at) = scopes.module_at(&[module, path.as_slice()].concat()) else {
                     continue;
                 };
@@ -156,7 +180,10 @@ impl<'ast> CodeGenerator<'ast> {
     pub(super) fn ensure_pattern_constants(&mut self, program: &Program<'_>) {
         if self.idiom.pattern_constants.is_none() {
             let file = self.current_wj_file.clone();
-            let alone = PackageConstants::new([(Vec::new(), file.as_path(), program)].into_iter());
+            let alone =
+                PackageConstants::new([(Vec::new(), file.as_path(), program)].into_iter(), |_| {
+                    false
+                });
             self.set_pattern_constants(&alone, &[], program);
         }
     }

@@ -74,6 +74,11 @@ pub(crate) struct Walk {
     own_answers: OwnAnswers,
     /// The lookups a walk that does not share the answers of its cycles may still run.
     left: usize,
+    /// The `use` declarations whose own path is being resolved: the module, the position in its scope, and the position
+    /// in `running` of the lookup that resolves it. A `use` never takes the head of its path from the name it binds
+    /// itself: `use log::log` names the outside `log::log`, never `log::log::log`, and `use C::C` next to
+    /// `enum C { C(int) }` names the variant through the enum.
+    resolving: Vec<(DefId, usize, usize)>,
 }
 
 impl Walk {
@@ -89,6 +94,63 @@ impl Walk {
         Walk {
             explicit_only: true,
             ..Walk::new()
+        }
+    }
+
+    /// A walk that resolves the `index`th `use` of `module` in `ns` without the binding it makes itself. It starts inside a
+    /// lookup that never finishes, so no answer that leaves out that binding is kept.
+    pub(super) fn resolving_use(module: DefId, index: usize, ns: Ns) -> Walk {
+        let mut walk = Walk::new();
+        let outer = walk.ids.of(&(module, format!("use #{index}"), ns, false));
+        walk.running.push(outer);
+        walk.resolving.push((module, index, 0));
+        walk
+    }
+
+    /// The `use` declarations being resolved, by module and position in its scope.
+    pub(super) fn uses_resolving(&self) -> impl Iterator<Item = (DefId, usize)> + '_ {
+        self.resolving.iter().map(|(m, index, _)| (*m, *index))
+    }
+
+    /// Start resolving the `index`th `use` of `module`, inside the lookup that is running.
+    pub(super) fn start_resolving(&mut self, module: DefId, index: usize) {
+        let at = self.running.len().saturating_sub(1);
+        self.resolving.push((module, index, at));
+    }
+
+    pub(super) fn stop_resolving(&mut self) {
+        self.resolving.pop();
+    }
+
+    /// Is the `index`th `use` of `module` being resolved? Leaving it out makes the answer depend on the lookup resolving
+    /// it, and on where the walk started.
+    pub(super) fn skip_use_in_resolution(&mut self, module: DefId, index: usize) -> bool {
+        let Some(at) = self
+            .resolving
+            .iter()
+            .find(|(m, i, _)| *m == module && *i == index)
+            .map(|(_, _, at)| *at)
+        else {
+            return false;
+        };
+        self.depend_on(at);
+        true
+    }
+
+    /// The position in `running` of the lookup of `name` in `module`, in either mode of `skip_outside_globs`.
+    pub(super) fn running_at(&mut self, module: DefId, name: &str, ns: Ns) -> Option<usize> {
+        [false, true].into_iter().find_map(|skip| {
+            let id = self.ids.of(&(module, name.to_string(), ns, skip));
+            self.running.iter().position(|r| *r == id)
+        })
+    }
+
+    /// The answer under way depends on the running lookup at position `at`, and so on where the walk started.
+    pub(super) fn depend_on(&mut self, at: usize) {
+        if let Some(id) = self.running.get(at).copied() {
+            self.cut = self.cut.min(at);
+            self.cut_at.insert(id);
+            self.leaned = true;
         }
     }
 
@@ -290,10 +352,15 @@ impl Lookups<'_, '_> {
             }
             return self.run_lookup(&key, walk).0;
         }
-        if let Some(found) = self
-            .kept(&key, walk)
+        // a `use` binding the name is being resolved: an answer found with it does not hold here
+        let without_a_use = self.resolves_a_use_of(module, name, walk);
+        let found = match without_a_use {
+            false => self.kept(&key, walk),
+            true => None,
+        };
+        if let Some(found) = found
             .or_else(|| walk.answer_in_cycle(&key))
-            .or_else(|| walk.own_answer(&key))
+            .or_else(|| (!without_a_use).then(|| walk.own_answer(&key)).flatten())
         {
             return found;
         }

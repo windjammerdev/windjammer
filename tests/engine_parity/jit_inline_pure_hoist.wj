@@ -1,37 +1,46 @@
 // A pure helper's vector guard (`rt::vec_bind_ok`) runs once per run of a loop that cannot change the vector
 // (`vbindhoist`): the unit's own `while` and `for` loops, a loop with two guarded vectors, an inner loop inside an
-// outer loop that pushes (the inner loop owns the check), and a fresh vector of untyped literals each round (the first
-// check of every run still leaves for the walker's retag, so `vecretag` counts every round).
-fn get(v: Vec<float>, i: int) -> float {
+// outer loop that pushes (the inner loop owns the check), and a fresh `Vec<i32>` each round, typed numbers in the first
+// and untyped literals after it (the first check of every run still leaves for the walker's retag, so `vecretag` counts
+// every round). The element types are 32-bit: a parameter of 64-bit numbers needs no guard.
+fn get(v: Vec<f32>, i: int) -> f32 {
     v[i as usize]
 }
 
-fn mix(a: Vec<float>, b: Vec<int>, i: int) -> float {
-    a[i as usize] * (b[i as usize] as float)
+fn narrow(v: Vec<i32>, i: int) -> i32 {
+    v[i as usize]
+}
+
+fn same<T>(x: T) -> T {
+    x
+}
+
+fn mix(a: Vec<f32>, b: Vec<i32>, i: int) -> f32 {
+    a[i as usize] * (b[i as usize] as f32)
 }
 
 fn main() {
-    let mut v: Vec<float> = Vec::new()
-    let mut n: Vec<int> = Vec::new()
+    let mut v: Vec<f32> = Vec::new()
+    let mut n: Vec<i32> = Vec::new()
     let mut k = 0
     while k < 100 {
-        v.push(k as float * 0.5)
-        n.push(k * 3 - 7)
+        v.push(k as f32 * 0.5)
+        n.push((k * 3 - 7) as i32)
         k += 1
     }
-    let mut s = 0.0
+    let mut s: f32 = 0.0
     let mut c = 0
     while c < 5000 {
         s += get(v, c % 100) + mix(v, n, c % 50)
         c += 1
     }
     println("while ${s}")
-    let mut f = 0.0
+    let mut f: f32 = 0.0
     for i in 0..4000 {
         f += get(v, i % 100) - get(v, (i + 1) % 100)
     }
     println("for ${f}")
-    let mut g = 0.0
+    let mut g: f32 = 0.0
     let mut r = 0
     while r < 40 {
         let mut j = 0
@@ -39,22 +48,28 @@ fn main() {
             g += get(v, (j + r) % 100)
             j += 1
         }
-        v.push(r as float)
+        v.push(r as f32)
         r += 1
     }
     println("inner ${g} ${v.len()}")
-    let mut t = 0.0
+    let mut t: i32 = 0
+    let three = same(3)
+    let small: i32 = 3
     let mut q = 0
-    while q < 4 {
-        let mut w: Vec<float> = Vec::new()
+    while q < 6 {
+        let mut w: Vec<i32> = Vec::new()
         let mut m = 0
         while m < 50 {
-            w.push(1.25)
+            if q == 0 {
+                w.push(small)
+            } else {
+                w.push(three)
+            }
             m += 1
         }
         let mut c = 0
         while c < 2000 {
-            t += get(w, c % 50)
+            t += narrow(w, c % 50)
             c += 1
         }
         q += 1

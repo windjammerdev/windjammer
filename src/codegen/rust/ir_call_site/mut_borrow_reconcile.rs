@@ -24,6 +24,12 @@ impl<'ast> CodeGenerator<'ast> {
         user_arg_count: Option<usize>,
         has_ownership_collision: bool,
     ) {
+        // A source `&mut place` names the place the callee writes: never peel it to an owned copy.
+        if super::call_site_coercion::is_user_mut_borrow(arg_expr)
+            && coerced.trim_start().starts_with("&mut ")
+        {
+            return;
+        }
         // Prefer defining-module codegen refresh (`emitted_rust_ref_params`) over stale
         // importer/collision stubs before any owned-formal peel (map getters).
         let mut sig = self.refreshed_call_site_sig_for_arg(registry, callee_name, arg_index, sig);

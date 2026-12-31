@@ -11,9 +11,11 @@ use super::Code;
 use crate::interpreter::engine::Interpreter;
 use crate::interpreter::error::{semantic, R};
 use crate::interpreter::int::IntTy;
+use crate::interpreter::intrinsics::Intrinsic;
 use crate::interpreter::place::{deref_value, strip_refs};
 use crate::interpreter::value::Value;
 use crate::parser::{Expression, Statement};
+use crate::stdlib_surface::core_method::{is_method, StringMethod};
 use std::rc::Rc;
 
 /// The string a local holds directly or through its box (no projection, no lock guard).
@@ -39,11 +41,24 @@ fn local_str(v: &mut Value, f: impl FnOnce(&mut Rc<String>)) -> bool {
 
 /// A statement `s.push_str(x)` (its value unused) on a local holding a string.
 pub(super) fn push_str_stmt(cx: &mut Cx, s: S) -> Option<Code> {
-    let Statement::Expression { expr: call, .. } = s else { return None };
-    let Expression::MethodCall { object: Expression::Identifier { name, .. }, method, type_args: None, arguments, location } = call else { return None };
+    let Statement::Expression { expr: call, .. } = s else {
+        return None;
+    };
+    let Expression::MethodCall {
+        object: Expression::Identifier { name, .. },
+        method,
+        type_args: None,
+        arguments,
+        location,
+    } = call
+    else {
+        return None;
+    };
     let loc = location.as_ref();
-    let [(None, x)] = arguments.as_slice() else { return None };
-    if method != "push_str" || !simple(x) {
+    let [(None, x)] = arguments.as_slice() else {
+        return None;
+    };
+    if !is_method(method, StringMethod::PushStr) || !simple(x) {
         return None;
     }
     let slot = cx.local(name).filter(|s| cx.slot_ty(*s).is_none())?;
@@ -99,10 +114,28 @@ type Loc = Option<&'static crate::source_map::Location>;
 
 /// `format!` (an interpolated string) of a template made only of bare `{}`s: its pieces, the compiled
 /// arguments after the template, and its location.
-fn plain_format(cx: &mut Cx, e: &'static Expression<'static>) -> Option<(Vec<String>, Vec<Code>, Loc)> {
-    let Expression::MacroInvocation { name, args, is_repeat: false, location, .. } = e else { return None };
-    let Some(Expression::Literal { value: crate::parser::Literal::String(t), .. }) = args.first() else { return None };
-    if name != "format" {
+fn plain_format(
+    cx: &mut Cx,
+    e: &'static Expression<'static>,
+) -> Option<(Vec<String>, Vec<Code>, Loc)> {
+    let Expression::MacroInvocation {
+        name,
+        args,
+        is_repeat: false,
+        location,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    let Some(Expression::Literal {
+        value: crate::parser::Literal::String(t),
+        ..
+    }) = args.first()
+    else {
+        return None;
+    };
+    if Intrinsic::from_macro_name(name) != Some(Intrinsic::Format) {
         return None;
     }
     let pieces = crate::interpreter::format::plain_template(t, args.len() - 1)?;

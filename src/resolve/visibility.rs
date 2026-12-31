@@ -118,9 +118,8 @@ pub fn private_uses<'r>(r: &'r ResolvedProgram<'_>) -> Vec<PrivateUse<'r>> {
     let mut scopes: Vec<_> = c.modules.iter().collect();
     scopes.sort_by_key(|(d, _)| **d);
     for (module, scope) in scopes {
-        for u in &scope.uses {
-            let mut found: Vec<Found> = lookups.resolve_type_path(*module, &u.segments);
-            found.extend(lookups.lookup_path_value(*module, &u.segments));
+        for (index, u) in scope.uses.iter().enumerate() {
+            let found: Vec<Found> = lookups.resolve_own_use(*module, index);
             let bad = found.iter().find_map(|f| match f {
                 Found::Def(d) if !c.is_visible_from(c.defs.get(*d), *module) => Some(*d),
                 _ => None,

@@ -41,8 +41,9 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
 
-    /// WJ `std/*.wj` stubs may still own-coerce literals after generate.
-    // Stdlib/runtime `&str` is the source of truth (needle).
+    /// A string literal passed to a std function that takes `&str` stays the bare literal, whatever an earlier step made
+    /// of it: std's Windjammer declaration says `string` there. Only a call that names std has such a parameter
+    /// ([`CodeGenerator::std_callee`]); a program's own `strings::split` or `Connection::query` takes what it declares.
     pub(crate) fn peel_owned_literal_when_stdlib_expects_str_ref(
         &self,
         callee_name: &str,
@@ -53,43 +54,10 @@ impl<'ast> CodeGenerator<'ast> {
         if !crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr) {
             return;
         }
-        let stdlib = SignatureRegistry::stdlib();
-        let lookup = self.signature_lookup_callee_name(callee_name);
-        let simple = lookup
-            .rsplit("::")
-            .next()
-            .unwrap_or(lookup.as_ref())
-            .to_string();
-        let module =
-            crate::codegen::rust::stdlib_method_traits::runtime_module_segment_from_callee_path(
-                lookup.as_ref(),
-            )
-            .to_string();
-        let qualified = if lookup.contains("::") {
-            lookup.into_owned()
-        } else if crate::codegen::rust::stdlib_method_traits::is_runtime_std_module(&module) {
-            format!("{module}::{simple}")
-        } else {
-            lookup.into_owned()
-        };
-        // Last-write `get_signature` is the boundary (`&str` needle). Fallback is
-        // the raw runtime scan and must not win when it still owns the slot.
-        let std_sig = stdlib
-            .get_signature(&qualified)
-            .or_else(|| stdlib.get_signature(callee_name))
-            .or_else(|| stdlib.get_fallback_signature(&qualified))
-            .or_else(|| stdlib.get_fallback_signature(callee_name))
-            .or_else(|| {
-                if crate::codegen::rust::stdlib_method_traits::callee_path_is_runtime_std(
-                    &qualified,
-                ) {
-                    stdlib.get_signature(&format!("{module}::{simple}"))
-                } else {
-                    None
-                }
-            });
+        let std_callee = self.std_callee(callee_name);
         if !crate::codegen::rust::stdlib_method_traits::runtime_or_str_ref_formal_skips_literal_owned(
-            std_sig, arg_index,
+            std_callee.declared.or(std_callee.runtime),
+            arg_index,
         ) {
             return;
         }

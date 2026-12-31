@@ -40,7 +40,7 @@ impl Lookups<'_, '_> {
         })
     }
 
-    fn imports_by_name(&self, module: DefId, name: &str) -> bool {
+    pub(super) fn imports_by_name(&self, module: DefId, name: &str) -> bool {
         self.modules[&module]
             .uses
             .iter()

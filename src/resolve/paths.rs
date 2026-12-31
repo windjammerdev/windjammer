@@ -6,7 +6,7 @@ use super::collect::Collected;
 use super::def::{DefId, DefKind};
 use super::lookup::{Found, Ns};
 use super::lookup_walk::{Lookups, Walk};
-use super::prelude::{is_prelude_type, is_prelude_value};
+use super::prelude::{is_always_available, is_prelude_type};
 use super::res::{Reason, Res};
 
 /// Lexical context a body is resolved in.
@@ -29,7 +29,7 @@ impl Lookups<'_, '_> {
         if !found.is_empty() {
             return found_to_res(found, name);
         }
-        if is_prelude_value(name) {
+        if is_always_available(name, Ns::Value) {
             return Res::Prim(name.to_string());
         }
         Res::Unresolved(Reason::NotFound(name.to_string()))

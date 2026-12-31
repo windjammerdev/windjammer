@@ -35,83 +35,10 @@ pub fn execute(path: Option<&Path>, json: bool, watch: bool, fix: bool, format: 
     Ok(())
 }
 
-/// The per-file analysis cache shared by every checkout of this user (`<cache root>/analysis`, content-keyed:
-/// `check/shared_cache.rs`).
-fn share_analysis() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let store = AnalysisDir(crate::cargo_cache::entries::AnalysisStore { dir: crate::cargo_cache::entries::analysis_dir() });
-        check::shared_cache::install(std::sync::Arc::new(store));
-    });
-}
-
-/// The scanned runtime signature layer, shared by every process of this compiler build (`<cache root>/registry`,
-/// `analyzer/signature_registry/snapshot.rs`). Needs no project, so every check installs it.
-fn share_registry_layer() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let layer = crate::cargo_cache::entries::RegistryStore { dir: crate::cargo_cache::entries::registry_dir() };
-        if let Some(compiler) = check::shared_cache::compiler_key() {
-            crate::analyzer::install_layer_store(std::sync::Arc::new(RegistryDir(layer)), compiler);
-        }
-    });
-}
-
-/// Facts the interpreter computes about one file with the compiler's analysis (literal widths), kept next to the
-/// cached checks (`<cache root>/runs`, `check/run_cache.rs`).
-pub fn share_run_facts() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| crate::interpreter::compiled_facts::install_fact_store(std::sync::Arc::new(RunFacts)));
-}
-
-struct RunFacts;
-
-impl crate::interpreter::compiled_facts::FactStore for RunFacts {
-    fn get(&self, key: &str, _program: &crate::parser::Program<'static>) -> Option<String> {
-        let text = crate::cargo_cache::entries::read(&crate::cargo_cache::entries::runs_dir(), &check::run_cache::fact_key(key)?)?;
-        check::run_cache::decode(&text)
-    }
-    fn put(&self, key: &str, program: &crate::parser::Program<'static>, text: &str) {
-        let (Some(key), Some(entry)) = (check::run_cache::fact_key(key), check::run_cache::encode_fact(program, text)) else { return };
-        let runs = crate::cargo_cache::entries::runs_dir();
-        let _ = std::fs::create_dir_all(&runs);
-        crate::cargo_cache::entries::write(&runs, &key, &entry, crate::cargo_cache::entries::RUNS_MAX_ENTRIES);
-    }
-}
-
-struct RegistryDir(crate::cargo_cache::entries::RegistryStore);
-
-impl crate::analyzer::LayerStore for RegistryDir {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.get(key)
-    }
-    fn put(&self, key: &str, text: &str) {
-        self.0.put(key, text)
-    }
-    fn get_bytes(&self, key: &str) -> Option<Vec<u8>> {
-        self.0.get_bytes(key)
-    }
-    fn put_bytes(&self, key: &str, bytes: &[u8]) {
-        self.0.put_bytes(key, bytes)
-    }
-}
-
-struct AnalysisDir(crate::cargo_cache::entries::AnalysisStore);
-
-impl check::shared_cache::SharedStore for AnalysisDir {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.get(key)
-    }
-    fn put(&self, key: &str, text: &str) {
-        self.0.put(key, text)
-    }
-}
-
 /// The lexer reports bad characters by panicking; the checker catches that and reports a
 /// diagnostic, so the default panic message would only be noise.
 fn check_quietly(root: &Path, no_ignore: bool) -> Result<Checked> {
-    share_registry_layer();
-    share_analysis();
+    crate::test_runner::session::share_caches();
     let result = crate::quiet_panics::quietly(|| check::check_path_with(root, &CheckOptions::default(), no_ignore));
     result.map(|c| super::widths_gate::add_to(c, root)).map(with_stale_output_warnings)
 }
@@ -213,7 +140,7 @@ pub fn fix_in_place(path: &Path) -> Result<usize> {
 /// (`show_lints`; `--no-lint` hides them) and runs the program. Predictions warn, never refuse.
 pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> Result<()> {
     // installed even on a hit: the interpreter's own analyses read the stored stdlib tables through it
-    share_registry_layer();
+    crate::test_runner::session::share_caches();
     // a program that passed this check before, with every input unchanged, is not checked again (`check/run_cache.rs`)
     let run_key = check::run_cache::key(path, show_lints, &format!("{format:?}"));
     let runs = crate::cargo_cache::entries::runs_dir();
@@ -225,9 +152,6 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
     // lone script never gets a `.wj-cache` written next to it. The cache never changes diagnostics (ADR-0020,
     // round 3 rung 4; gate: tests/check_cache_differential_test.rs).
     let use_cache = check::effects::manifest_path(path).is_some();
-    if use_cache {
-        share_analysis();
-    }
     crate::debug_env::phase("check-start");
     let checked = crate::quiet_panics::quietly(|| check::check_path(path, &CheckOptions::new(use_cache)));
     crate::debug_env::phase("check-path");
@@ -254,22 +178,42 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
         let (found, built) = super::widths_gate::predicted_widths_via(path, false);
         let mut stderr = String::new();
         // the lints `wj build` refuses: a warning here, the program still runs
-        let lints: Vec<&crate::diagnostics::Diagnostic> = if show_lints { checked.report.diagnostics.iter().filter(|d| lint_error(d)).collect() } else { Vec::new() };
-        for d in &lints {
-            let mut d = (*d).clone();
+        let refused_by_build = checked.report.diagnostics.iter().any(lint_error);
+        // and the declarations that replace a built-in name, which every engine reports
+        let shown = |d: &&crate::diagnostics::Diagnostic| {
+            lint_error(d) || d.code == check::REPLACED_BUILT_IN
+        };
+        for d in checked
+            .report
+            .diagnostics
+            .iter()
+            .filter(shown)
+            .filter(|_| show_lints)
+        {
+            let mut d = d.clone();
             d.severity = crate::diagnostics::Severity::Warning;
-            for sp in d.primary_span.iter_mut().chain(d.secondary_spans.iter_mut()) {
+            for sp in d
+                .primary_span
+                .iter_mut()
+                .chain(d.secondary_spans.iter_mut())
+            {
                 sp.file = short(&sp.file);
             }
             stderr.push_str(&render::render_as(&d, &source_of, format));
             stderr.push('\n');
         }
-        if !lints.is_empty() {
-            stderr.push_str(&crate::linter::rust_leakage::run_note(&short(&path.display().to_string())));
+        if show_lints && refused_by_build {
+            stderr.push_str(&crate::linter::rust_leakage::run_note(&short(
+                &path.display().to_string(),
+            )));
         }
         for mut d in found {
             d.severity = crate::diagnostics::Severity::Warning;
-            d.message = d.message.replacen("the compiled build would reject this", "this runs interpreted, but the compiled build would reject it", 1);
+            d.message = d.message.replacen(
+                "the compiled build would reject this",
+                "this runs interpreted, but the compiled build would reject it",
+                1,
+            );
             for sp in d.primary_span.iter_mut() {
                 sp.file = short(&sp.file);
             }
@@ -311,7 +255,7 @@ fn is_lint_code(code: &str) -> bool {
 /// [`require_clean`] runs it over a `wj run --interpret` entry. Every error but a Rust-leakage lint is printed and stops
 /// the run. `Program`s are built once per package, so no file is parsed per test.
 pub fn require_clean_program(program: &check::Program, format: render::Format) -> Result<()> {
-    share_registry_layer();
+    crate::test_runner::session::share_caches();
     let checked = crate::quiet_panics::quietly(|| check::check_program(program))?;
     let blocking: Vec<&crate::diagnostics::Diagnostic> = checked
         .report
@@ -338,6 +282,7 @@ pub fn require_clean_program(program: &check::Program, format: render::Format) -
 /// Programmatic entry used by tools (MCP `check_code`): the shared-schema report for `path`.
 /// A path with no `.wj` files yields a failed report with one error.
 pub fn check_path(path: &Path) -> crate::diagnostics::Report {
+    crate::test_runner::session::share_caches();
     match check::check_path(path, &CheckOptions::new(false)) {
         Ok(c) if c.report.summary.files_checked > 0 => c.report,
         Ok(_) => crate::diagnostics::Report::new(

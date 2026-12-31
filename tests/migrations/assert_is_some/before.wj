@@ -1,0 +1,17 @@
+use std::test
+
+fn find(xs: Vec<int>, v: int) -> Option<int> {
+    for x in xs {
+        if x == v {
+            return Some(x)
+        }
+    }
+    None
+}
+
+fn main() {
+    assert_is_some(&find([1, 2, 3], 2))
+    // assert_is_some(&x) in a comment stays
+    let label = "assert_is_some("
+    println("${label} passed")
+}

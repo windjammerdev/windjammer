@@ -1,0 +1,88 @@
+// A variable that starts as an untyped literal and takes a typed value later has that type from its start in machine
+// code. What the program prints must not show it: the values, the overflow of the typed width, a literal that does not
+// fit, a variable two loops give the same type, one that no loop gives a type.
+fn total(v: Vec<i32>) -> i32 {
+    let mut s = 0
+    let mut turn = 0
+    while turn < 3 {
+        let mut best = 0
+        let mut i = 0
+        while i < v.len() {
+            if v[i] > best {
+                best = v[i]
+            }
+            s += v[i]
+            i += 1
+        }
+        s += best
+        turn += 1
+    }
+    s
+}
+
+fn whole(v: Vec<int>) -> int {
+    let mut s = 0
+    let mut turn = 0
+    while turn < 3 {
+        let mut best = 0
+        let mut i = 0
+        while i < v.len() {
+            if v[i] > best {
+                best = v[i]
+            }
+            s += v[i]
+            i += 1
+        }
+        s += best
+        turn += 1
+    }
+    s
+}
+
+fn mean(v: Vec<f64>) -> f64 {
+    let mut s = 0.0
+    let mut n = 0
+    let mut i = 0
+    while i < v.len() {
+        let mut low = 1.0
+        let mut j = 0
+        while j < 3 {
+            low = if v[i] < low { v[i] } else { low * 0.5 }
+            j += 1
+        }
+        s += low
+        n += 1
+        i += 1
+    }
+    s / n as f64
+}
+
+fn small(v: Vec<u8>) -> u8 {
+    let mut s = 0
+    let mut turn = 0
+    while turn < 2 {
+        let mut i = 0
+        while i < v.len() {
+            s += v[i]
+            i += 1
+        }
+        turn += 1
+    }
+    s
+}
+
+fn main() {
+    println("${total([3, -4, 5, 11])} ${whole([3, -4, 5, 11])} ${mean([0.25, 4.0, -1.0])}")
+    let mut a = 0
+    let mut b = 1
+    let mut i = 0
+    while i < 60 {
+        let next = a + b
+        a = b
+        b = next
+        i += 1
+    }
+    println("${a} ${b}")
+    println("${small([60, 60])}")
+    println("${small([70, 70])}")
+}

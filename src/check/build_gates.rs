@@ -6,17 +6,25 @@ use super::Program;
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 
-/// Run every check over `program`; `emit` gets each rendered diagnostic. The first check with an error stops it.
-pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
+/// Run every check over `program`; `emit` gets each rendered diagnostic (`lints`: the warnings
+/// `--no-lint` hides too). The first check with an error stops it.
+pub fn stop(program: &Program, lints: bool, emit: &mut dyn FnMut(String)) -> Result<()> {
     // ADR-0026: a call that does not match a Rust crate's signature surface
-    gate(&super::rust_crate_calls(program)?, false, emit, |n, _| format!("{n} error(s) in calls into Rust crates"))?;
-    // WJ0013 / WJ0019 / WJ0194, and the extension rule's WJ0223 / WJ0015, from the resolver
-    gate(&super::resolver_errors(program), false, emit, |n, _| {
+    gate(&super::rust_crate_calls(program)?, false, emit, |n, _| {
+        format!("{n} error(s) in calls into Rust crates")
+    })?;
+    // WJ0013 / WJ0019 / WJ0194, and the extension rule's WJ0223 / WJ0015, from the resolver; its warnings (W0022) are shown
+    gate(&super::resolver_errors(program), lints, emit, |n, _| {
         format!("{n} call(s) or item use(s) the resolver rejects (wrong argument count, private item, ambiguous or unimported extension method)")
     })?;
     // ADR-0002 and ADR-0049: what the program changes
     let found = super::mutability(program);
-    let only_missing_mut = found.report.diagnostics.iter().filter(|d| d.is_error()).all(|d| d.code == super::local_mut::CODE);
+    let only_missing_mut = found
+        .report
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .all(|d| d.code == super::local_mut::CODE);
     gate(&found, true, emit, |n, rest| {
         if only_missing_mut {
             format!("{n} local binding(s) changed without `mut`: {rest} (`wj fix` adds the `mut`)")
@@ -112,7 +120,7 @@ pub(crate) fn check_tests<'f>(
     files.sort();
     files.dedup();
     for program in test_programs(&files)? {
-        stop(&program, &mut |text| crate::neprintln!("{text}"))?;
+        stop(&program, true, &mut |text| crate::neprintln!("{text}"))?;
         whole(&program)?;
     }
     Ok(())
@@ -124,7 +132,7 @@ pub fn stop_tests<'f>(files: impl Iterator<Item = &'f Path>) -> Result<()> {
     files.sort();
     files.dedup();
     for program in test_programs(&files)? {
-        stop(&program, &mut |text| crate::neprintln!("{text}"))?;
+        stop(&program, true, &mut |text| crate::neprintln!("{text}"))?;
     }
     Ok(())
 }

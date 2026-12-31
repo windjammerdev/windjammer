@@ -32,7 +32,7 @@ fn is_collection(ty: &Type) -> bool {
         Type::Vec(_) | Type::Array(..) => true,
         Type::Reference(t) | Type::MutableReference(t) => is_collection(t),
         Type::Parameterized(n, _) => matches!(
-            n.as_str(),
+            crate::type_classification::std_type_name(n),
             "Vec" | "VecDeque" | "HashSet" | "BTreeSet" | "HashMap" | "BTreeMap" | "BinaryHeap"
         ),
         _ => false,
@@ -117,6 +117,11 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// `self.text[0..self.text.len() - 2]` (the parser's `slice`) becomes an index of a range: it only reads `self`.
+    pub(in crate::codegen::rust) fn is_index_of_range(&self, receiver_type: Option<&str>, method: &str, arguments: usize) -> bool {
+        matches!(method, "slice" | "substring") && arguments == 2 && !self.receiver_defines_method(receiver_type, method)
+    }
+
     /// Does the receiver's (user) type define `method`? Then the call is not the stdlib one of that name.
     pub(in crate::codegen::rust) fn receiver_defines_method(&self, receiver_type: Option<&str>, method: &str) -> bool {
         receiver_type.is_some_and(|rt| self.method_exists_on_type_name(rt, method))
@@ -132,10 +137,11 @@ impl<'ast> CodeGenerator<'ast> {
         recv_ty: Option<&Type>,
         obj_str: &mut String,
     ) {
-        let recv_is_adapter_call = matches!(
-            object,
-            Expression::MethodCall { method: m, .. } if !matches!(m.as_str(), "clone" | "to_vec" | "collect")
-        );
+        let recv_is_adapter_call = self.is_text_piece_local(object)
+            || matches!(
+                object,
+                Expression::MethodCall { method: m, .. } if !matches!(m.as_str(), "clone" | "to_vec" | "collect")
+            );
         if needs_iter_prefix_for(recv_ty, method, obj_str, recv_is_adapter_call) {
             obj_str.push_str(".iter()");
         }
@@ -274,12 +280,11 @@ impl<'ast> CodeGenerator<'ast> {
             args[0] = format!("&{}", args[0]);
         }
         // `r ?? default` desugars to `unwrap_or_else(|| default)`; a `Result` passes the error to the closure.
-        if args.len() == 1
-            && args[0].starts_with("|| ")
-            && matches!(recv_ty, Some(Type::Result(..)))
-            && self.declares_payload_default(recv_ty, method, true)
-        {
-            args[0].replace_range(..2, "|_|");
+        if args.len() == 1 && matches!(recv_ty, Some(Type::Result(..))) && self.declares_payload_default(recv_ty, method, true) {
+            let at = if args[0].starts_with("move ") { "move ".len() } else { 0 };
+            if args[0][at..].starts_with("|| ") {
+                args[0].replace_range(at..at + 2, "|_|");
+            }
         }
         // `x ?? d` desugars to `unwrap_or_else(|| d)` (or `unwrap_or(d)`): both read the receiver by the one
         // decision below, so `??` emits what `unwrap_or` emits in the same position.
