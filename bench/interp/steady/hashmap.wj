@@ -1,0 +1,51 @@
+// HashMap counting: `size` updates over 10,007 keys, then every count read back in key order and folded in. The seed
+// shifts the keys.
+use std::env
+use std::collections::HashMap
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+fn kernel(size: int, seed: int) -> int {
+    let mut m: HashMap<int, int> = HashMap::new()
+    let mut i = 0
+    while i < size {
+        let k = (i * 7919 + seed) % 10007
+        let c = match m.get(&k) {
+            Some(v) => *v,
+            None => 0,
+        }
+        m.insert(k, c + i % 5)
+        i += 1
+    }
+    let mut h = seed
+    let mut j = 0
+    while j < 10007 {
+        match m.get(&j) {
+            Some(v) => { h = fold(h, *v) },
+            None => {},
+        }
+        j += 1
+    }
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

@@ -392,7 +392,7 @@ impl<'ast> CodeGenerator<'ast> {
                 type_args,
                 ..
             } => {
-                if let Some(t) = self.enumerable_call_type(expr) {
+                if let Some(t) = self.enumerable_call_type(expr).or_else(|| self.declared_turbofish_return(object, method, type_args.as_deref())) {
                     return Some(t); // ADR-0018 enumerable surface (stdlib_surface)
                 }
                 // Explicit turbofish return target: `collect::<Vec<char>>()`, …
@@ -582,15 +582,7 @@ impl<'ast> CodeGenerator<'ast> {
             // Literal expressions: unsuffixed ints are WJ `int` (i64). Narrow widths
             // (`i32` ranges, `usize` indices) come from assignment_int_target / peers —
             // not from treating bare literals as i32 (that split `year % 400` → i64 % i32).
-            Expression::Literal { value, .. } => match value {
-                Literal::Int(_) => Some(Type::Int),
-                // `0_usize`, `256_i64`, etc. — map suffix to Rust primitive name for comparisons/codegen.
-                Literal::IntSuffixed(_, suffix) => Some(Type::Custom(suffix.clone())),
-                Literal::Float(_) => Some(Type::Float),
-                Literal::Bool(_) => Some(Type::Bool),
-                Literal::String(_) => Some(Type::String),
-                _ => None,
-            },
+            Expression::Literal { value, .. } => Self::literal_type(value),
             // Binary operations: infer from operands (result usually matches operand type).
             // P3.280: when one side is default WJ `int` (i64) and the other is a specific width from a non-literal (i32 const/param), prefer the specific width so
             // `let cx = VIEWER_GRID / 2` records i32. Never let an untyped literal's
@@ -749,9 +741,7 @@ impl<'ast> CodeGenerator<'ast> {
                 Some(Type::Tuple(tys))
             }
             Expression::Array { elements, .. } => {
-                let elem = elements
-                    .first()
-                    .and_then(|e| self.infer_expression_type(e).or_else(|| self.struct_literal_type(e)))?;
+                let elem = self.list_item_type(elements.first()?)?;
                 Some(Type::Array(Box::new(elem), elements.len()))
             }
             // TDD FIX: Macro invocations return known types
@@ -879,6 +869,18 @@ impl<'ast> CodeGenerator<'ast> {
             1 => Some((**err).clone()),
             _ => None,
         }
+    }
+
+    /// `text.parse::<int>()` is a `Result<int, string>`: the result the declaration gives, with the method's own type
+    /// parameter (`parse<F>(self) -> Result<F, String>`) taken from the turbofish.
+    fn declared_turbofish_return(&self, receiver: &Expression<'ast>, method: &str, type_args: Option<&[Type]>) -> Option<Type> {
+        let [annotated] = type_args? else { return None };
+        let receiver = self.infer_expression_type(receiver)?;
+        let name = crate::ir::stdlib_tables::surface_type_name(Self::peel_references(&receiver))?;
+        let (_, generics, _, ret) = self.core_surface().declared(name, method)?;
+        let [param] = generics.as_slice() else { return None };
+        let bound = std::collections::HashMap::from([(param.clone(), annotated.clone())]);
+        Some(Self::apply_generic_subst(&ret?, &bound))
     }
 
     /// Receivers to try for method return lookup: the type itself, then Deref payloads.
@@ -1192,6 +1194,19 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    fn literal_type(value: &Literal) -> Option<Type> {
+        match value {
+            Literal::Int(_) => Some(Type::Int),
+            // `0_usize`, `256_i64`, etc. — map suffix to Rust primitive name for comparisons/codegen.
+            Literal::IntSuffixed(_, suffix) => Some(Type::Custom(suffix.clone())),
+            Literal::Float(_) => Some(Type::Float),
+            Literal::Bool(_) => Some(Type::Bool),
+            Literal::String(_) => Some(Type::String),
+            Literal::Char(_) => Some(Type::Custom("char".to_string())),
+            _ => None,
+        }
+    }
+
     /// The type a struct literal builds (`User { .. }`: `User`), for a struct this file declares without type
     /// parameters: the element type of an unannotated list of such literals (`let users = [User { .. }]`).
     pub(in crate::codegen::rust) fn struct_literal_type(&self, e: &Expression) -> Option<Type> {

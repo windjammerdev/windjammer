@@ -1,6 +1,6 @@
-// WGSL Shader Metadata Parser
+// WGSL shader metadata
 //
-// Parses WGSL shader files at compile-time to extract binding metadata.
+// Reads the declarations of a WGSL source at compile time.
 // This enables the ShaderGraph system to validate bindings and infer slot numbers.
 //
 // Extracts:
@@ -10,6 +10,8 @@
 // - Entry points (@compute, @vertex, @fragment)
 //
 // Used by a game engine project's ShaderGraph builder for compile-time validation.
+
+use super::types::{Lexer, Token};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShaderMetadata {
@@ -47,224 +49,182 @@ pub enum ShaderStage {
     Fragment,
 }
 
-/// Parse WGSL source and extract binding metadata
+/// Read the bindings and entry points a WGSL source declares. The shading language's own lexer (`wjsl`) reads the words, so a
+/// variable called `uniform_grid`, a type called `ReadState` and a line comment are a name, a name and nothing.
 pub fn extract_shader_metadata(wgsl_source: &str) -> ShaderMetadata {
-    let mut bindings = Vec::new();
-    let mut entry_points = Vec::new();
-
-    let lines: Vec<&str> = wgsl_source.lines().collect();
-    let mut i = 0;
-
-    while i < lines.len() {
-        let line = lines[i].trim();
-
-        // Skip empty lines and comments
-        if line.is_empty() || line.starts_with("//") {
-            i += 1;
-            continue;
-        }
-
-        // Parse @group and @binding attributes (look ahead for var declaration)
-        if line.contains("@group") && line.contains("@binding") {
-            // Single line: @group(0) @binding(1) var<uniform> camera: CameraUniforms;
-            if let Some(binding) = parse_single_line_binding(line) {
-                bindings.push(binding);
-            }
-        } else if line.starts_with("@group") {
-            // Multi-line: @group on one line, @binding and/or var on next lines
-            if let Some(binding) = parse_binding(&lines, i) {
-                bindings.push(binding);
-            }
-        }
-
-        // Parse entry points
-        if line.contains("@compute") || line.contains("@vertex") || line.contains("@fragment") {
-            if let Some(entry) = parse_entry_point(&lines, &mut i) {
-                entry_points.push(entry);
-            }
-        }
-
-        i += 1;
-    }
-
-    ShaderMetadata {
-        bindings,
-        entry_points,
-    }
-}
-
-/// Parse binding from a single line
-/// Example: @group(0) @binding(1) var<uniform> camera: CameraUniforms;
-fn parse_single_line_binding(line: &str) -> Option<Binding> {
-    let group = extract_number(line, "@group(", ")")?;
-    let binding = extract_number(line, "@binding(", ")")?;
-    parse_var_declaration(line, group, binding)
-}
-
-/// Parse multi-line binding declaration  
-/// Example:
-///   @group(0)
-///   @binding(1)
-///   var<uniform> camera: CameraUniforms;
-fn parse_binding(lines: &[&str], start_index: usize) -> Option<Binding> {
-    let mut group = None;
-    let mut binding = None;
-    let mut var_line_idx = start_index;
-
-    // Scan forward from start_index looking for group, binding, and var
-    for offset in 0..5 {
-        if start_index + offset >= lines.len() {
-            break;
-        }
-        let line = lines[start_index + offset].trim();
-
-        if line.contains("@group") && group.is_none() {
-            group = extract_number(line, "@group(", ")");
-        }
-
-        if line.contains("@binding") && binding.is_none() {
-            binding = extract_number(line, "@binding(", ")");
-        }
-
-        if line.starts_with("var<") {
-            var_line_idx = start_index + offset;
-            break;
-        }
-    }
-
-    let var_line = lines[var_line_idx].trim();
-    if var_line.starts_with("var<") && group.is_some() && binding.is_some() {
-        return parse_var_declaration(var_line, group?, binding?);
-    }
-
-    None
-}
-
-/// Parse var<storage_class> name: Type;
-fn parse_var_declaration(line: &str, group: u32, binding: u32) -> Option<Binding> {
-    // Extract storage class: var<uniform>, var<storage, read>, var<storage, read_write>
-    let binding_type = if line.contains("uniform") {
-        BindingType::Uniform
-    } else if line.contains("read_write") {
-        BindingType::StorageReadWrite
-    } else if line.contains("storage") && line.contains("read") {
-        BindingType::StorageRead
-    } else {
-        return None;
+    let mut out = ShaderMetadata {
+        bindings: Vec::new(),
+        entry_points: Vec::new(),
     };
-
-    // Extract name and type
-    // Format: var<...> name: Type;
-    // Find the closing > of var<...> (not nested generics in the type)
-    let var_start = line.find("var<")?;
-    let after_var_keyword = &line[var_start + 4..]; // Skip "var<"
-
-    // Find matching > for var<...>
-    let mut depth = 0;
-    let mut var_end_relative = None;
-    for (i, ch) in after_var_keyword.chars().enumerate() {
-        match ch {
-            '<' => depth += 1,
-            '>' => {
-                if depth == 0 {
-                    var_end_relative = Some(i);
-                    break;
-                }
-                depth -= 1;
-            }
+    let text = without_block_comments(wgsl_source);
+    let mut tokens = Tokens {
+        lexer: Lexer::new(&text),
+    };
+    let mut attributes = Attributes::default();
+    while let Some(token) = tokens.next() {
+        match token {
+            Token::AtGroup => attributes.group = tokens.numbers().first().copied(),
+            Token::AtBinding => attributes.binding = tokens.numbers().first().copied(),
+            Token::AtCompute => attributes.stage = Some(ShaderStage::Compute),
+            Token::AtVertex => attributes.stage = Some(ShaderStage::Vertex),
+            Token::AtFragment => attributes.stage = Some(ShaderStage::Fragment),
+            Token::AtWorkgroupSize => attributes.workgroup_size = workgroup_size(&tokens.numbers()),
+            Token::Var => out
+                .bindings
+                .extend(binding(&mut tokens, std::mem::take(&mut attributes))),
+            Token::Fn => out
+                .entry_points
+                .extend(entry_point(&mut tokens, std::mem::take(&mut attributes))),
+            // the end of a declaration: attributes belong to the declaration they stand before
+            Token::Semicolon | Token::LBrace | Token::RBrace => attributes = Attributes::default(),
             _ => {}
         }
     }
+    out
+}
 
-    let var_end_idx = var_start + 4 + var_end_relative? + 1;
-    let after_var = &line[var_end_idx..];
+/// The attributes read so far for the declaration that follows them.
+#[derive(Default)]
+struct Attributes {
+    group: Option<u32>,
+    binding: Option<u32>,
+    stage: Option<ShaderStage>,
+    workgroup_size: Option<(u32, u32, u32)>,
+}
 
-    let parts: Vec<&str> = after_var.split(':').collect();
-    if parts.len() < 2 {
-        return None;
+/// The tokens of a WGSL source, and the text they were read from.
+struct Tokens<'a> {
+    lexer: Lexer<'a>,
+}
+
+impl<'a> Tokens<'a> {
+    fn next(&mut self) -> Option<Token> {
+        loop {
+            match self.lexer.next_token() {
+                // the lexer also answers `Eof` for a character it does not know: only the end of the text ends the source
+                Token::Eof if self.lexer.position() < self.lexer.source().len() => {}
+                Token::Eof => return None,
+                token => return Some(token),
+            }
+        }
     }
 
-    let name = parts[0].trim().to_string();
-    let wgsl_type = parts[1].trim().trim_end_matches(';').trim().to_string();
+    /// The numbers of an attribute's argument list `( .. )`, up to the first that is not a plain number.
+    fn numbers(&mut self) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut plain = self.next() == Some(Token::LParen);
+        while plain {
+            match self.next() {
+                Some(Token::IntLiteral(n)) => out.extend(u32::try_from(n)),
+                Some(Token::Comma) => {}
+                Some(Token::RParen) => return out,
+                _ => plain = false,
+            }
+        }
+        Vec::new()
+    }
 
+    /// The next word, whatever the lexer takes it for: a variable may be called `read`.
+    fn name(&mut self) -> Option<&'a str> {
+        self.next()?;
+        let read = &self.lexer.source()[..self.lexer.position()];
+        let start = read
+            .rfind(|c: char| !c.is_alphanumeric() && c != '_')
+            .map_or(0, |i| {
+                i + read[i..].chars().next().map_or(1, char::len_utf8)
+            });
+        Some(&read[start..]).filter(|word| !word.is_empty())
+    }
+
+    /// The text up to the `;` that ends the declaration.
+    fn until_semicolon(&mut self) -> Option<&'a str> {
+        let start = self.lexer.position();
+        while self.next()? != Token::Semicolon {}
+        Some(self.lexer.source()[start..self.lexer.position() - 1].trim())
+    }
+}
+
+/// `source` with each block comment (WGSL nests them) replaced by a space; the lexer skips line comments itself.
+fn without_block_comments(source: &str) -> String {
+    let (mut out, mut rest, mut depth) = (String::with_capacity(source.len()), source, 0usize);
+    while let Some(c) = rest.chars().next() {
+        let taken = if depth == 0 && rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            depth += 1;
+            2
+        } else if depth > 0 && rest.starts_with("*/") {
+            depth -= 1;
+            out.push(' ');
+            rest = &rest[2..];
+            continue;
+        } else {
+            c.len_utf8()
+        };
+        if depth == 0 {
+            out.push_str(&rest[..taken]);
+        }
+        rest = &rest[taken..];
+    }
+    out
+}
+
+/// The binding `var<..> name: Type;` declares; `var` was just read. `None` for a variable that is not a buffer binding.
+fn binding(tokens: &mut Tokens<'_>, attributes: Attributes) -> Option<Binding> {
+    if tokens.next()? != Token::LAngle {
+        return None;
+    }
+    let space = tokens.next()?;
+    let mut access = None;
+    loop {
+        match tokens.next()? {
+            Token::RAngle => break,
+            Token::Comma => {}
+            token => access = Some(token),
+        }
+    }
+    let binding_type = match (space, access) {
+        (Token::Uniform, _) => BindingType::Uniform,
+        (Token::Storage, Some(Token::ReadWrite)) => BindingType::StorageReadWrite,
+        // WGSL's default for a storage buffer
+        (Token::Storage, Some(Token::Read) | None) => BindingType::StorageRead,
+        _ => return None,
+    };
+    let name = tokens.name()?.to_string();
+    if tokens.next()? != Token::Colon {
+        return None;
+    }
+    let wgsl_type = tokens.until_semicolon()?.to_string();
     Some(Binding {
-        group,
-        binding,
+        group: attributes.group?,
+        binding: attributes.binding?,
         name,
         binding_type,
         wgsl_type,
     })
 }
 
-/// Parse entry point with @compute/@vertex/@fragment
-fn parse_entry_point(lines: &[&str], index: &mut usize) -> Option<EntryPoint> {
-    let line = lines[*index].trim();
-
-    let stage = if line.contains("@compute") {
-        ShaderStage::Compute
-    } else if line.contains("@vertex") {
-        ShaderStage::Vertex
-    } else if line.contains("@fragment") {
-        ShaderStage::Fragment
-    } else {
-        return None;
-    };
-
-    // Extract workgroup_size for compute shaders
-    let workgroup_size = if stage == ShaderStage::Compute {
-        extract_workgroup_size(line)
-    } else {
-        None
-    };
-
-    // Find function name (next line or same line)
-    let fn_line = if line.contains("fn ") {
-        line
-    } else if *index + 1 < lines.len() {
-        lines[*index + 1].trim()
-    } else {
-        return None;
-    };
-
-    let name = extract_function_name(fn_line)?;
-
+/// The entry point a function with a stage attribute is; `fn` was just read.
+fn entry_point(tokens: &mut Tokens<'_>, attributes: Attributes) -> Option<EntryPoint> {
+    let stage = attributes.stage?;
+    let workgroup_size = attributes
+        .workgroup_size
+        .filter(|_| stage == ShaderStage::Compute);
     Some(EntryPoint {
-        name,
+        name: tokens.name()?.to_string(),
         stage,
         workgroup_size,
     })
 }
 
-/// Extract number from pattern like "@group(5)"
-fn extract_number(line: &str, prefix: &str, suffix: &str) -> Option<u32> {
-    let start = line.find(prefix)? + prefix.len();
-    let end = line[start..].find(suffix)? + start;
-    let num_str = &line[start..end];
-    num_str.trim().parse().ok()
-}
-
-/// Extract workgroup_size from @workgroup_size(x, y, z)
-fn extract_workgroup_size(line: &str) -> Option<(u32, u32, u32)> {
-    let start = line.find("@workgroup_size(")? + 16;
-    let end = line[start..].find(')')? + start;
-    let nums: Vec<&str> = line[start..end].split(',').collect();
-
-    if nums.len() == 3 {
-        let x = nums[0].trim().parse().ok()?;
-        let y = nums[1].trim().parse().ok()?;
-        let z = nums[2].trim().parse().ok()?;
-        Some((x, y, z))
-    } else {
-        None
-    }
-}
-
-/// Extract function name from "fn main(...)" or "fn compute_shader(...)"
-fn extract_function_name(line: &str) -> Option<String> {
-    let start = line.find("fn ")? + 3;
-    let rest = &line[start..];
-    let end = rest.find('(')?;
-    Some(rest[..end].trim().to_string())
+/// `@workgroup_size(x, y, z)`: WGSL reads a size that is left out as 1.
+fn workgroup_size(sizes: &[u32]) -> Option<(u32, u32, u32)> {
+    let (x, rest) = sizes.split_first()?;
+    Some((
+        *x,
+        rest.first().copied().unwrap_or(1),
+        rest.get(1).copied().unwrap_or(1),
+    ))
 }
 
 #[cfg(test)]
@@ -314,5 +274,95 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         assert_eq!(entry.name, "main");
         assert_eq!(entry.stage, ShaderStage::Compute);
         assert_eq!(entry.workgroup_size, Some((8, 8, 1)));
+    }
+
+    fn only_binding(source: &str) -> Binding {
+        let metadata = extract_shader_metadata(source);
+        assert_eq!(metadata.bindings.len(), 1, "{source}: {metadata:?}");
+        metadata.bindings.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn the_address_space_is_read_from_the_declaration_not_from_the_names_beside_it() {
+        for (space, expected) in [
+            ("uniform", BindingType::Uniform),
+            ("storage", BindingType::StorageRead),
+            ("storage, read", BindingType::StorageRead),
+            ("storage, read_write", BindingType::StorageReadWrite),
+        ] {
+            for name in [
+                "cells",
+                "uniform_grid",
+                "read_write_log",
+                "storage_reads",
+                "read",
+            ] {
+                for ty in [
+                    "Cells",
+                    "array<vec4<f32>>",
+                    "UniformState",
+                    "read_write_state",
+                ] {
+                    let found = only_binding(&format!(
+                        "@group(1) @binding(2) var<{space}> {name}: {ty}; // uniform"
+                    ));
+                    let expected = Binding {
+                        group: 1,
+                        binding: 2,
+                        name: name.into(),
+                        binding_type: expected.clone(),
+                        wgsl_type: ty.into(),
+                    };
+                    assert_eq!(found, expected, "{space}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn attributes_may_stand_on_lines_of_their_own_and_in_any_order() {
+        let source =
+            "@binding(3)\n// the camera\n@group(0)\n\nvar<uniform>\n  camera :\n  Camera ;";
+        let found = only_binding(source);
+        assert_eq!(
+            (
+                found.group,
+                found.binding,
+                found.name.as_str(),
+                found.wgsl_type.as_str()
+            ),
+            (0, 3, "camera", "Camera")
+        );
+    }
+
+    #[test]
+    fn a_comment_a_texture_and_a_private_variable_are_no_buffer_binding() {
+        let source = "/* @group(0) @binding(0) var<uniform> old: Old; /* nested */ */\n// @group(0) @binding(1) var<uniform> older: Old;\n\
+                      var<private> seed: u32;\n@group(0) @binding(2) var sky: texture_2d<f32>;\n@group(0) @binding(4) var<storage> cells: array</* é */Cells>;";
+        let found = only_binding(source);
+        assert_eq!(
+            (found.binding, found.name.as_str(), found.wgsl_type.as_str()),
+            (4, "cells", "array< Cells>")
+        );
+    }
+
+    #[test]
+    fn entry_points_are_the_functions_with_a_stage() {
+        let source = "fn helper() -> f32 { return 1.0; }\n@workgroup_size(8) @compute fn step(@builtin(global_invocation_id) id: vec3<u32>) { let compute = 1; }\n\
+                      @vertex\n\nfn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(); }\n@fragment fn fs() {}\nfn last() {}";
+        let found = extract_shader_metadata(source).entry_points;
+        let entry = |name: &str, stage, workgroup_size| EntryPoint {
+            name: name.into(),
+            stage,
+            workgroup_size,
+        };
+        assert_eq!(
+            found,
+            vec![
+                entry("step", ShaderStage::Compute, Some((8, 1, 1))),
+                entry("vs", ShaderStage::Vertex, None),
+                entry("fs", ShaderStage::Fragment, None)
+            ]
+        );
     }
 }

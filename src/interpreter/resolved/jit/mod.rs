@@ -13,11 +13,12 @@
 use crate::interpreter::engine::{FuncDef, Interpreter};
 use crate::interpreter::int::IntTy;
 use crate::parser::{BinaryOp, Expression, Literal, Pattern, Statement, Type, UnaryOp};
+use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::{condcodes::IntCC, types, AbiParam, FuncRef, InstBuilder, MemFlags, Value as V};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_module::{FuncId, Linkage, Module, ModuleReloc};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -35,6 +36,8 @@ mod bounds_elide;
 mod shadow;
 mod offload;
 pub(crate) mod gpu_launch;
+#[cfg(unix)]
+mod gpu_residency;
 pub(crate) mod osr;
 mod rt;
 mod rows;
@@ -155,19 +158,36 @@ impl Interpreter {
                 let id = jit.module.declare_function(&format!("wj_{}_{:x}", g.name, key(g)), Linkage::Local, &sig).ok()?;
                 ids.insert(key(g), id);
             }
-            let mut ctx = jit.module.make_context();
+            // The module keeps every definition, and finalizing resolves the calls in all of them: a caller whose callee
+            // has no code panics there, in the next loop or function compiled. So nothing goes in until the group is whole.
+            let mut code = Vec::with_capacity(group.len());
             let mut fctx = FunctionBuilderContext::new();
-            for g in &group {
+            // a function an earlier group brought in is called where it is
+            for g in group.iter().filter(|g| !jit.done.contains_key(&key(g))) {
+                let mut ctx = jit.module.make_context();
                 ctx.func.signature = signature(&jit.module, g.params.len());
                 translate(self, &mut jit.module, &mut ctx.func, &mut fctx, g, &ids)?;
-                jit.module.define_function(ids[&key(g)], &mut ctx).ok()?;
-                jit.module.clear_context(&mut ctx);
+                ctx.compile(jit.module.isa(), &mut ControlPlane::default())
+                    .ok()?;
+                code.push((ids[&key(g)], ctx));
+            }
+            for (id, ctx) in &code {
+                if define_compiled(&mut jit.module, *id, ctx).is_none() {
+                    // no memory for more code, or the module refused a definition (a duplicate after an earlier failed
+                    // finalize): it now holds half a group, so nothing may finalize it again
+                    self.jit_enabled = false;
+                    return None;
+                }
             }
             jit.module.finalize_definitions().ok()?;
+            // the members the filter above skipped
+            self.fast.jitreuse += (group.len() - code.len()) as u64;
             for g in &group {
                 let ptr = jit.module.get_finalized_function(ids[&key(g)]);
-                jit.done.insert(key(g), Some(JitFn { ptr, arity: g.params.len() }));
-                jit.keep.push(g.clone());
+                // a member an earlier group brought in is already kept
+                if jit.done.insert(key(g), Some(JitFn { ptr, arity: g.params.len() })).is_none() {
+                    jit.keep.push(g.clone());
+                }
             }
             jit.done.get(&key(f)).copied().flatten()
         })();
@@ -204,6 +224,23 @@ impl Interpreter {
         }
         true
     }
+}
+
+/// Put the machine code `ctx` was compiled to into the module, as `define_function` does after compiling.
+fn define_compiled(
+    module: &mut JITModule,
+    id: FuncId,
+    ctx: &cranelift_codegen::Context,
+) -> Option<()> {
+    let buffer = &ctx.compiled_code()?.buffer;
+    let relocs: Vec<ModuleReloc> = buffer
+        .relocs()
+        .iter()
+        .map(|r| ModuleReloc::from_mach_reloc(r, &ctx.func, id))
+        .collect();
+    module
+        .define_function_bytes(id, buffer.alignment as u64, buffer.data(), &relocs)
+        .ok()
 }
 
 impl PartialEq for JitFn {
@@ -253,6 +290,24 @@ fn calls_in(e: E, out: &mut Vec<&'static str>) {
     }
 }
 
+/// One stop poll: the interpreter's stop flag, whose address is at `base + at`. The address is fixed while the code runs, so
+/// its load may leave a loop. The flag is set by another thread, so its load is atomic: the optimizer takes an ordinary
+/// load for one of memory nothing in the code writes, and reuses the value an enclosing loop's poll (or the function's
+/// entry poll) read, so a loop that stores, calls and traps nothing would never see the stop.
+/// `plain`: mutant `stopreuse` (debug builds), the ordinary load.
+fn stop_is_set(b: &mut FunctionBuilder, base: V, at: i32, plain: bool) -> V {
+    let flag = b.ins().load(
+        types::I64,
+        MemFlags::trusted().with_readonly().with_can_move(),
+        base,
+        at,
+    );
+    if plain {
+        return b.ins().load(types::I8, MemFlags::trusted(), flag, 0);
+    }
+    b.ins().atomic_load(types::I8, MemFlags::trusted(), flag)
+}
+
 /// A translated expression: an `i64`, or a condition (`i8`).
 enum T {
     Int(V),
@@ -267,6 +322,8 @@ struct Tr<'a> {
     fns: HashMap<&'static str, FuncRef>,
     /// The current block already ended (after `return`): further code goes to a dead block.
     ended: bool,
+    /// Mutant `stopreuse` (`stop_is_set`).
+    stop_plain: bool,
     /// Literals of the function's module the compiled program types other than `int` (`compiled_facts.rs`).
     wide: Option<std::rc::Rc<crate::interpreter::compiled_facts::LiteralWidths>>,
 }
@@ -296,7 +353,17 @@ fn translate(
     let n = f.params.len();
     let (depth, status) = (p[n], p[n + 1]);
     let wide = it.literal_widths_of(f.module);
-    let mut tr = Tr { b, scopes: vec![Vec::new()], depth, status, fns, ended: false, wide };
+    let stop_plain = kinds::mutant(it, "stopreuse");
+    let mut tr = Tr {
+        b,
+        scopes: vec![Vec::new()],
+        depth,
+        status,
+        fns,
+        ended: false,
+        stop_plain,
+        wide,
+    };
     // recursion budget
     let too_deep = tr.b.ins().icmp_imm(IntCC::SignedGreaterThan, depth, MAX_DEPTH);
     tr.bail_if(too_deep);
@@ -347,8 +414,7 @@ impl Tr<'_> {
 
     /// `if *stop_flag { *status = 1; return 0 }`: the stop flag's address sits after the status word.
     fn poll_stop(&mut self) {
-        let at = self.b.ins().load(types::I64, MemFlags::trusted(), self.status, 8);
-        let set = self.b.ins().load(types::I8, MemFlags::trusted(), at, 0);
+        let set = stop_is_set(&mut self.b, self.status, 8, self.stop_plain);
         self.bail_if(set);
     }
 
@@ -580,6 +646,7 @@ impl Interpreter {
         }
         let r = j.call(&a[..j.arity], std::sync::Arc::as_ptr(&self.stop))?;
         self.rstack.truncate(base);
+        self.fast.jitcalls += 1;
         Some(r)
     }
 }

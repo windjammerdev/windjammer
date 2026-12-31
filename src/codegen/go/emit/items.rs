@@ -1,6 +1,6 @@
 //! Module-level emission for Go.
 
-use super::names::{field, go_string, ident, variant_type};
+use super::names::{field, go_string, ident, variant_type, ENTRY};
 use super::Go;
 use crate::codegen::portable::ir::*;
 use crate::codegen::portable::ty::Ty;
@@ -38,10 +38,10 @@ impl<'m> Go<'m> {
             let t = self.ty(&c.ty)?;
             self.line(&format!("var {} {t} = {v}", ident(&c.name)));
         }
-        if m.fns.iter().any(|f| f.name == "main") {
+        if m.entry.is_some() {
             match self.capability_install.clone() {
-                Some(install) => self.line(&format!("func main() {{ {install}; wjRun(wj_main) }}")),
-                None => self.line("func main() { wjRun(wj_main) }"),
+                Some(install) => self.line(&format!("func main() {{ {install}; wjRun({ENTRY}) }}")),
+                None => self.line(&format!("func main() {{ wjRun({ENTRY}) }}")),
             }
         }
         Ok(())
@@ -177,7 +177,7 @@ impl<'m> Go<'m> {
         let mut params = self.sig_params(f)?;
         let ret = if f.ret == Ty::Unit { String::new() } else { format!(" {}", self.ty(&f.ret)?) };
         let head = match owner {
-            None => format!("func {}{tp}({params}){ret} {{", ident(&f.name)),
+            None => format!("func {}{tp}({params}){ret} {{", self.fn_name(&f.name)),
             Some((o, op, is_struct)) => {
                 let (on, tu) = (ident(o), Self::tparams_use(op));
                 match (f.recv, is_struct) {
