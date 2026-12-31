@@ -7,6 +7,7 @@ use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
 use crate::analyzer::*;
 use crate::codegen::rust::function_role::FunctionRole;
 use crate::codegen::rust::generator::CodeGenerator;
+use crate::codegen::rust::std_item_names::{module_brought_by, rust_type_behind};
 use crate::parser::*;
 use crate::CompilationTarget;
 use std::collections::HashMap;
@@ -301,7 +302,12 @@ impl<'ast> CodeGenerator<'ast> {
         // PRE-PASS: Collect types that implement Drop (cannot derive Copy, Rust E0184)
         for item in &program.items {
             if let Item::Impl { block, .. } = item {
-                if block.trait_name.as_deref() == Some("Drop") {
+                if block
+                    .trait_name
+                    .as_deref()
+                    .and_then(|t| self.builtin_trait(t))
+                    == Some(DerivableTrait::Drop)
+                {
                     self.types_with_drop.insert(block.type_name.clone());
                 }
             }
@@ -311,12 +317,9 @@ impl<'ast> CodeGenerator<'ast> {
         // When a user writes @derive(Debug, Clone) without Copy, that's an intentional opt-out.
         for item in &program.items {
             if let Item::Struct { decl: s, .. } = item {
-                let has_derive_without_copy = s.decorators.iter().any(|d| {
-                    d.is(DecoratorKind::Derive) && !d.arguments.iter().any(|(_, arg)| {
-                        matches!(arg, Expression::Identifier { name, .. } if name == "Copy")
-                    })
-                });
-                if has_derive_without_copy {
+                if DecoratorKind::Derive.on(&s.decorators)
+                    && !DerivableTrait::Copy.derived_by(&s.decorators)
+                {
                     self.non_copy_types_registry.insert(s.name.clone());
                 }
             }
@@ -413,13 +416,10 @@ impl<'ast> CodeGenerator<'ast> {
             &mut self.struct_field_types,
         );
 
-        // Track explicitly imported traits to avoid duplication with auto-imports
-        let mut explicitly_imported_traits: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
-
         // PRE-PASS: Collect import aliases so type_to_rust skips stdlib mappings
         // when the user has defined their own alias (e.g., `use std::collections::HashMap as Map`)
-        self.imported_fn_names = crate::parser::use_imports::imported_paths(&program.items);
+        self.record_imports(program);
+        self.std_item_names.enter_module(&program.items);
         for item in &program.items {
             if let Item::Use {
                 alias: Some(alias_name),
@@ -454,27 +454,17 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
             if let Item::Use { path, alias, .. } = item {
-                // `use std::map::Map` → `use std::collections::HashMap as Map`; preserve alias in types.
-                if alias.is_none()
-                    && path.len() >= 3
-                    && path.first().is_some_and(|p| p == "std")
-                    && path.get(1).is_some_and(|p| p == "map")
-                    && path.last().is_some_and(|p| p == "Map")
-                {
-                    self.import_aliases.insert("Map".to_string());
+                // `use std::map::Map` → `use std::collections::HashMap as Map`; types keep the imported name.
+                if alias.is_none() && rust_type_behind(&path.join("::")).is_some() {
+                    self.import_aliases.extend(path.last().cloned());
                 }
                 if path.first().is_some_and(|p| p == "std") {
                     if path.len() >= 2 {
                         let module = &path[1];
                         // Any lowercase `use std::foo` — import tracking, not a name list.
                         // Locals are never treated as modules (see `is_imported_runtime_std_module`).
-                        if module
-                            .chars()
-                            .next()
-                            .is_some_and(|c| c.is_ascii_lowercase())
-                        {
-                            self.runtime_std_module_imports.insert(module.clone());
-                        }
+                        self.runtime_std_module_imports
+                            .extend(module_brought_by(path, alias.as_deref()).cloned());
                         if module == "json" {
                             self.needs_serde_imports = true;
                         }
@@ -501,24 +491,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Check for stdlib modules that need special imports
         for item in &program.items {
             if let Item::Use { path, .. } = item {
-                // Path is ["std", "json"] for "use std::json"
-                let path_str = path.join("::");
-                // If user already imports HashMap/HashSet from std::collections, mark them
-                if path_str.contains("HashMap") {
-                    self.needs_hashmap_import = true;
-                }
-                if path_str.contains("HashSet") {
-                    self.needs_hashset_import = true;
-                }
                 self.note_imported_constant(path);
-                // Track explicit std::ops imports to prevent duplication
-                if let Some(trait_name) = path_str.strip_prefix("std::ops::") {
-                    explicitly_imported_traits.insert(trait_name.to_string());
-                }
-                // Track explicit std::fmt imports to prevent duplication
-                if let Some(trait_name) = path_str.strip_prefix("std::fmt::") {
-                    explicitly_imported_traits.insert(trait_name.to_string());
-                }
                 // http, time, crypto modules don't need special imports (used directly)
             }
         }
@@ -543,16 +516,13 @@ impl<'ast> CodeGenerator<'ast> {
         // Walk the AST properly to find HashMap/HashSet usage in types and expressions
         // (NOT debug text, which includes comments and causes false positives)
         {
-            if !self.needs_hashmap_import
+            let own_map = self.file_owns_type("HashMap");
+            let own_set = self.file_owns_type("HashSet");
+            self.needs_hashmap_import = !own_map
                 && (Self::program_references_collection(program, "HashMap")
-                    || Self::program_references_collection(program, "Map"))
-            {
-                self.needs_hashmap_import = true;
-            }
-            if !self.needs_hashset_import && Self::program_references_collection(program, "HashSet")
-            {
-                self.needs_hashset_import = true;
-            }
+                    || Self::program_references_collection(program, "Map"));
+            self.needs_hashset_import =
+                !own_set && Self::program_references_collection(program, "HashSet");
         }
 
         for module in Self::collect_runtime_std_module_refs_from_program(
@@ -568,20 +538,12 @@ impl<'ast> CodeGenerator<'ast> {
         for item in &program.items {
             if let Item::Impl { block, .. } = item {
                 if let Some(ref trait_name) = block.trait_name {
-                    // Skip if the user already has an explicit import for this trait
-                    if explicitly_imported_traits.contains(trait_name.as_str()) {
-                        continue;
-                    }
-                    if crate::type_classification::is_std_ops_trait(trait_name)
-                        || matches!(trait_name.as_str(), "Display" | "Debug")
-                    {
-                        self.needs_trait_imports.insert(trait_name.clone());
-                    }
+                    self.note_trait_use(trait_name);
                 }
             }
         }
 
-        self.note_operator_trait_imports_from_bounds(program, &explicitly_imported_traits);
+        self.note_trait_uses_in_bounds(program);
 
         // Collect inline module names for self:: prefix generation in pub use
         self.inline_module_names.clear();
@@ -794,7 +756,7 @@ impl<'ast> CodeGenerator<'ast> {
                     self.in_impl_block = true;
 
                     body.push_str(&self.generate_impl(impl_block, analyzed));
-                    body.push_str(&super::display_from_to_string::after_impl(impl_block, &program.items));
+                    body.push_str(&self.after_impl(impl_block, &program.items));
 
                     self.in_impl_block = false;
                     self.current_struct_name = None;
@@ -837,12 +799,16 @@ impl<'ast> CodeGenerator<'ast> {
                         self.indent_level += 1;
 
                         // Generate all items inside the module
+                        let outer_names = self.std_item_names.enter_module(items);
+                        self.idiom.traits.enter_module(vec![name.clone()]);
                         for item in items {
                             body.push_str(&self.indent());
                             body.push_str(&self.generate_inline_module_item(item, analyzed));
                         }
 
                         // Decrease indentation
+                        self.idiom.traits.enter_module(Vec::new());
+                        self.std_item_names = outer_names;
                         self.indent_level -= 1;
                         body.push_str("}\n\n");
                     }
@@ -1005,33 +971,8 @@ impl<'ast> CodeGenerator<'ast> {
             implicit_imports.push_str(&body_type_imports);
         }
 
-        // Add trait imports for inferred bounds
-        if !self.needs_trait_imports.is_empty() {
-            let mut sorted_traits: Vec<_> = self.needs_trait_imports.iter().collect();
-            sorted_traits.sort();
-            for trait_name in sorted_traits {
-                match trait_name.as_str() {
-                    "Display" | "Debug" => {
-                        implicit_imports.push_str(&format!("use std::fmt::{};\n", trait_name));
-                    }
-                    "Clone" => {
-                        // Clone is in prelude, no import needed
-                    }
-                    t if crate::type_classification::is_std_ops_trait(t) => {
-                        implicit_imports.push_str(&format!("use std::ops::{};\n", trait_name));
-                    }
-                    "PartialEq" | "Eq" | "PartialOrd" | "Ord" => {
-                        // These are in prelude, no import needed
-                    }
-                    "IntoIterator" | "Iterator" => {
-                        // These are in prelude, no import needed
-                    }
-                    _ => {
-                        // Custom trait, assume it's already in scope
-                    }
-                }
-            }
-        }
+        // Add trait imports for implemented traits and for bounds
+        implicit_imports.push_str(&self.trait_imports());
 
         if self.needs_wasm_imports {
             implicit_imports.push_str("use wasm_bindgen::prelude::*;\n");
@@ -1043,7 +984,7 @@ impl<'ast> CodeGenerator<'ast> {
             implicit_imports.push_str("use js_sys::*;\n");
         }
         if self.needs_serde_imports {
-            implicit_imports.push_str("use serde::{Serialize, Deserialize};\n");
+            implicit_imports.push_str(&self.serde_import());
         }
         if self.needs_smallvec_import {
             implicit_imports.push_str("use smallvec::{SmallVec, smallvec};\n");
@@ -1052,16 +993,18 @@ impl<'ast> CodeGenerator<'ast> {
             implicit_imports.push_str("use std::borrow::Cow;\n");
         }
         if self.needs_write_import {
-            implicit_imports.push_str("use std::fmt::Write;\n");
+            implicit_imports.push_str(self.fmt_write_import());
         }
         // Cross-crate types may emit `HashMap<..>` with no `use` in the .wj source: detect from the body.
         if !self.needs_hashmap_import
+            && !self.file_owns_type("HashMap")
             && (body.contains("HashMap<") || body.contains("HashMap::"))
             && !imports.contains("HashMap")
         {
             self.needs_hashmap_import = true;
         }
         if !self.needs_hashset_import
+            && !self.file_owns_type("HashSet")
             && (body.contains("HashSet<") || body.contains("HashSet::"))
             && !imports.contains("HashSet")
         {
@@ -1121,6 +1064,8 @@ impl<'ast> CodeGenerator<'ast> {
                 .unwrap_or(false);
         if self.is_module && !has_explicit_glob_imports && !is_lib_root && !parent_multi_glob {
             implicit_imports.push_str("#[allow(unused_imports)]\nuse super::*;\n");
+            let built_ins = self.built_in_imports(&format!("{imports}{implicit_imports}"));
+            implicit_imports.push_str(&built_ins);
         }
 
         // TDD FIX: Auto-import test runtime for files with test functions
@@ -1314,6 +1259,9 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
                 name, type_, value, ..
             } => {
                 self.module_const_types.insert(name.clone(), type_.clone());
+                if crate::codegen::rust::const_static_generation::is_heap_list_type(type_) {
+                    self.lazy_static_consts.insert(name.clone());
+                }
                 if crate::codegen::rust::types::is_windjammer_text_type(type_)
                     && matches!(
                         value,
@@ -1370,45 +1318,44 @@ fn impl_method_identities(program: &Program<'_>) -> std::collections::HashSet<(S
 
 impl<'ast> CodeGenerator<'ast> {
     /// Operator traits named only in a bound, where clause or supertrait still need their `use std::ops::..`.
-    fn note_operator_trait_imports_from_bounds(
-        &mut self,
-        program: &Program<'ast>,
-        explicitly_imported_traits: &std::collections::HashSet<String>,
-    ) {
+    fn note_trait_uses_in_bounds(&mut self, program: &Program<'ast>) {
+        fn walk<'ast>(generator: &mut CodeGenerator<'ast>, items: &[Item<'ast>]) {
             let mut named: Vec<&str> = Vec::new();
-            fn walk<'a>(items: &'a [Item<'_>], named: &mut Vec<&'a str>) {
-                for item in items {
-                    match item {
-                        Item::Trait { decl, .. } => {
-                            named.extend(decl.supertraits.iter().map(String::as_str))
-                        }
-                        Item::Impl { block, .. } => {
-                            for p in &block.type_params {
-                                named.extend(p.bounds.iter().map(String::as_str));
-                            }
-                            for (_, bs) in &block.where_clause {
-                                named.extend(bs.iter().map(String::as_str));
-                            }
-                        }
-                        Item::Struct { decl, .. } => {
-                            for p in &decl.type_params {
-                                named.extend(p.bounds.iter().map(String::as_str));
-                            }
-                        }
-                        Item::Mod { items, .. } => walk(items, named),
-                        _ => {}
+            for item in items {
+                match item {
+                    Item::Trait { decl, .. } => {
+                        named.extend(decl.supertraits.iter().map(String::as_str))
                     }
+                    Item::Impl { block, .. } => {
+                        for p in &block.type_params {
+                            named.extend(p.bounds.iter().map(String::as_str));
+                        }
+                        for (_, bs) in &block.where_clause {
+                            named.extend(bs.iter().map(String::as_str));
+                        }
+                    }
+                    Item::Struct { decl, .. } => {
+                        for p in &decl.type_params {
+                            named.extend(p.bounds.iter().map(String::as_str));
+                        }
+                    }
+                    Item::Mod { name, items, .. } => {
+                        let outer = generator.idiom.traits.module().to_vec();
+                        generator
+                            .idiom
+                            .traits
+                            .enter_module([outer.as_slice(), std::slice::from_ref(name)].concat());
+                        walk(generator, items);
+                        generator.idiom.traits.enter_module(outer);
+                    }
+                    _ => {}
                 }
             }
-            walk(&program.items, &mut named);
             for bound in named {
-                let base = bound.split('<').next().unwrap_or(bound);
-                if crate::type_classification::is_std_ops_trait(base)
-                    && !explicitly_imported_traits.contains(base)
-                {
-                    self.needs_trait_imports.insert(base.to_string());
-                }
+                generator.note_trait_use(bound);
             }
+        }
+        walk(self, &program.items);
     }
 
     /// `use std::f32::consts::PI`: the module `consts` declares constants, so the leaf is a value.

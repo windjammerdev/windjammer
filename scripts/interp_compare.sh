@@ -10,7 +10,8 @@
 # the Rust the Windjammer compiler generates for the same file (`wj build --no-cargo`, then
 # `rustc -O`, or `cargo build --release --offline` when it needs the runtime crate), and the
 # hand-written twins bench/interp/twins/<k>.py (python3) and <k>.mjs (node); plus the start-up kernels `startup` (hello) and
-# `agent_loop` (bench/interp/startup/: the STARTUP column). The JSON also records `cpu_min_s` (minimum of the runs).
+# `agent_loop` (bench/interp/startup/: the STARTUP column) and `matmul` (bench/interp_vs_rust/). The JSON also records
+# `cpu_min_s` (minimum of the runs).
 # Every program must
 # print exactly what the walker prints (the oracle); a mismatch is reported instead of a time.
 # Times are child CPU seconds (user+sys), median of N runs (default 3), with the 1-minute load
@@ -40,6 +41,8 @@ bench = "bench/interp"
 # their time is almost all process start-up (the STARTUP column of the node matrix); the other kernels are bench/interp/<k>.wj.
 progs = {f[:-3]: (f"{bench}/{f}", f"{bench}/twins/{f[:-3]}.py", f"{bench}/twins/{f[:-3]}.mjs")
          for f in os.listdir(bench) if f.endswith(".wj")}
+# matrix multiplication lives with the kernels compared with compiled Rust (scripts/wj/interp_vs_rust.wj); it has no python3 twin
+progs["matmul"] = ("bench/interp_vs_rust/matmul.wj", "bench/interp_vs_rust/twins/matmul.py", "bench/interp_vs_rust/twins/matmul.mjs")
 progs["startup"] = (f"{bench}/startup/hello.wj", f"{bench}/startup/hello.py", f"{bench}/startup/hello.mjs")
 progs["agent_loop"] = (f"{bench}/startup/agent_loop.wj", f"{bench}/startup/agent_loop.py", f"{bench}/startup/agent_loop.mjs")
 kernels = sorted(k for k in progs if only is None or k == only)

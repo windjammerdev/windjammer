@@ -2,8 +2,9 @@
 
 use super::engine::*;
 use super::error::RuntimeError;
+use super::type_keys::{display_type_name, TypeHome};
 use crate::parser::{
-    DecoratorKind, EnumVariantData, FunctionDecl, ImplBlock, Item, Program, TraitMethod, Type,
+    DecoratorKind, DerivableTrait, EnumVariantData, FunctionDecl, ImplBlock, Item, Program, TraitMethod, Type,
 };
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
@@ -39,13 +40,20 @@ pub(crate) struct Extensions {
 }
 
 impl Interpreter {
-    /// Is `module` (a body-level `use` overlay is its base module) allowed to call the extension methods of the
-    /// package rooted at `package`: its own package, or one it imports?
-    fn extension_visible(&self, module: usize, package: usize) -> bool {
+    /// The module of the source file or `mod` block that `module` belongs to: itself, unless it is the module of a
+    /// function-body `use`, which stands for the one it was written in.
+    pub(crate) fn enclosing_module(&self, module: usize) -> usize {
         let mut m = module;
         while let Some(f) = self.modules[m].fallback {
             m = f;
         }
+        m
+    }
+
+    /// Is `module` (a body-level `use` overlay is its base module) allowed to call the extension methods of the
+    /// package rooted at `package`: its own package, or one it imports?
+    fn extension_visible(&self, module: usize, package: usize) -> bool {
+        let m = self.enclosing_module(module);
         self.crate_root_module(m) == package
             || self
                 .extensions
@@ -103,13 +111,15 @@ impl Interpreter {
     }
 }
 
-fn has_copy_derive(decl: &crate::parser::StructDecl<'static>) -> bool {
-    decl.decorators.iter().any(|d| {
-        d.is(DecoratorKind::Derive) && d.arguments.iter().any(|(k, v)| {
-            k == "Copy"
-                || matches!(v, crate::parser::Expression::Identifier { name, .. } if name == "Copy")
-        })
-    })
+/// One `impl Trait for Type`, until every definition is known (`finish_registration`).
+pub(crate) struct TraitImpl {
+    ty: String,
+    /// The key of the trait, as its declaration is keyed.
+    key: String,
+    /// The module of the block, the block itself and its methods.
+    module: usize,
+    block: &'static ImplBlock<'static>,
+    functions: Vec<Rc<FuncDef>>,
 }
 
 /// The traits a struct lists in `@derive(..)` / `@auto(..)` (the same reading as the Rust backend's derive list).
@@ -213,6 +223,9 @@ impl Interpreter {
     ) -> Result<(), RuntimeError> {
         // definitions changed (REPL, lazily loaded modules): cached call resolutions may be stale
         self.call_cache.clear();
+        self.import_call_cache.clear();
+        self.const_path_cache.clear();
+        self.compiled.clear();
         for item in items {
             match item {
                 Item::Function { decl, .. } => {
@@ -253,7 +266,7 @@ impl Interpreter {
                             rc_name: Rc::from(key.as_str()),
                             rc_fields,
                             tuple,
-                            copy: has_copy_derive(decl),
+                            copy: DerivableTrait::Copy.derived_by(&decl.decorators),
                             wire: wire.into(),
                             allow_unknown,
                         },
@@ -367,9 +380,6 @@ impl Interpreter {
         let ty = self.type_key(module, &base_type_name(&block.type_name)).to_string();
         // the trait this block implements, keyed as its declaration is (`type_keys.rs`)
         let tr_key = block.trait_name.as_deref().map(|tr| self.trait_key(module, tr));
-        if block.trait_name.as_deref() == Some("Drop") {
-            self.drop_types.insert(ty.clone());
-        }
         // an inherent impl a package adds to another package's type (`Extensions`)
         let package = self.crate_root_module(module);
         let extends = tr_key.is_none()
@@ -378,21 +388,10 @@ impl Interpreter {
                 .type_modules
                 .get(&ty)
                 .is_some_and(|&m| self.crate_root_module(m) != package);
+        let mut functions = Vec::new();
         for func in &block.functions {
             let f = self.func_from_decl(func, module, Some(&ty), &block.type_params);
-            if let (Some("From"), Some([src]), "from") =
-                (block.trait_name.as_deref(), block.trait_type_args.as_deref(), func.name.as_str())
-            {
-                self.from_impls.entry(ty.clone()).or_default().push((src.clone(), f.clone()));
-            }
-            if block.trait_name.as_deref().is_some_and(crate::type_classification::is_consuming_operator_trait) {
-                let rhs = block
-                    .trait_type_args
-                    .as_deref()
-                    .and_then(|a| a.first().cloned())
-                    .unwrap_or_else(|| Type::Custom(block.type_name.clone()));
-                self.op_impls.entry((ty.clone(), func.name.clone())).or_default().push((rhs, f.clone()));
-            }
+            functions.push(f.clone());
             if let Some(tr) = &tr_key {
                 // trait-qualified key disambiguates e.g. Display::fmt vs Debug::fmt
                 self.methods.insert((ty.clone(), format!("{}::{}", tr, func.name)), f.clone());
@@ -415,24 +414,98 @@ impl Interpreter {
                 self.methods.insert(key, f);
             }
         }
-        if let Some(tr) = tr_key {
-            self.trait_impls.push((ty.clone(), tr.clone()));
-            self.declared_traits.insert((ty.clone(), tr));
+        if let Some(key) = tr_key {
+            self.declared_traits.insert((ty.clone(), key.clone()));
+            self.trait_impls.push(TraitImpl {
+                ty,
+                key,
+                module,
+                block,
+                functions,
+            });
+        }
+    }
+
+    /// The std trait that the trait name `written` means in `module`: not one the program declares and the module sees.
+    fn std_trait(&self, module: usize, written: &str) -> Option<DerivableTrait> {
+        let written = written.split('<').next().unwrap_or(written).trim();
+        let name = display_type_name(written);
+        let name = match self.type_home(module, written) {
+            TypeHome::Std(path) => display_type_name(&path).to_string(),
+            TypeHome::Unknown => return None,
+            TypeHome::Program => {
+                let own = name != written
+                    || self.modules[module].imports.contains_key(name)
+                    || self
+                        .trait_methods
+                        .get(&*self.trait_key(module, name))
+                        .is_some_and(|(home, _)| *home == self.enclosing_module(module));
+                if own {
+                    return None;
+                }
+                name.to_string()
+            }
+        };
+        DerivableTrait::from_name(&name)
+    }
+
+    /// What `trait_` of std gives the type it is implemented for: a destructor, a conversion, an operator.
+    fn note_std_impl(&mut self, trait_: DerivableTrait, tr: &TraitImpl) {
+        let argument = tr
+            .block
+            .trait_type_args
+            .as_deref()
+            .and_then(<[Type]>::first);
+        if trait_ == DerivableTrait::Drop {
+            self.drop_types.insert(tr.ty.clone());
+        }
+        if let (DerivableTrait::From, Some(source)) = (trait_, argument) {
+            let conversions = tr.functions.iter().map(|f| (source.clone(), f.clone()));
+            self.from_impls
+                .entry(tr.ty.clone())
+                .or_default()
+                .extend(conversions);
+        }
+        if trait_.is_consuming_operator() {
+            let right = argument
+                .cloned()
+                .unwrap_or_else(|| Type::Custom(tr.block.type_name.clone()));
+            for f in &tr.functions {
+                self.op_impls
+                    .entry((tr.ty.clone(), f.name.to_string()))
+                    .or_default()
+                    .push((right.clone(), f.clone()));
+            }
         }
     }
 
     /// After all definitions are known: fill trait default methods, compute mutating-method names.
     pub(crate) fn finish_registration(&mut self) -> Result<(), RuntimeError> {
-        if let Some(t) = self.drop_types.iter().find(|t| !self.structs.contains_key(*t)) {
+        let impls = std::mem::take(&mut self.trait_impls);
+        for tr in &impls {
+            let written = tr.block.trait_name.as_deref().unwrap_or_default();
+            if let Some(trait_) = self.std_trait(tr.module, written) {
+                self.note_std_impl(trait_, tr);
+            }
+        }
+        if let Some(t) = self
+            .drop_types
+            .iter()
+            .find(|t| !self.structs.contains_key(*t))
+        {
             return Err(RuntimeError::new(
                 crate::interpreter::error::ErrorKind::Unsupported,
-                format!("`impl Drop for {}`: only structs can have destructors in the interpreter", t),
+                format!(
+                    "`impl Drop for {}`: only structs can have destructors in the interpreter",
+                    t
+                ),
             ));
         }
         // supertrait defaults are inherited by the implementor only if it implements them itself
-        let impls = self.trait_impls.clone();
-        for (ty, tr) in impls {
-            let Some((trait_module, ms)) = self.trait_methods.get(&tr).cloned() else { continue };
+        for TraitImpl { ty, key: tr, .. } in impls {
+            let Some((trait_module, ms)) = self.trait_methods.get(&tr).cloned() else {
+                continue;
+            };
             for m in ms {
                 // the trait-qualified key: two traits of one type may both provide a default of this name
                 let qualified = (ty.clone(), format!("{}::{}", tr, m.name));
@@ -445,7 +518,6 @@ impl Interpreter {
                 }
             }
         }
-        self.trait_impls.clear();
         Ok(())
     }
 }

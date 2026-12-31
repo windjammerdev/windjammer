@@ -424,7 +424,11 @@ impl CodeGenerator<'_> {
                 if matches!(method.as_str(), "keys" | "values") {
                     if let Some(recv_ty) = self.infer_expression_type(object) {
                         if let Type::Parameterized(base, args) = peel_type_reference(&recv_ty) {
-                            if matches!(base.as_str(), "HashMap" | "BTreeMap") && args.len() == 2 {
+                            if matches!(
+                                crate::type_classification::std_type_name(base),
+                                "HashMap" | "BTreeMap"
+                            ) && args.len() == 2
+                            {
                                 let item = if method == "keys" { &args[0] } else { &args[1] };
                                 return Some(Type::Reference(Box::new(item.clone())));
                             }

@@ -112,11 +112,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.peel_owned_borrow_to_move_or_clone(coerced, arg_expr);
             return;
         }
-        let mut_arg_emitted = self
-            .function_emitted_mut_arg_indices
-            .get(callee_name)
-            .or_else(|| self.function_emitted_mut_arg_indices.get(simple))
-            .is_some_and(|indices| indices.contains(&arg_index));
+        let mut_arg_emitted = self.callee_emits_mut_slot(callee_name, Some(primary_sig), arg_index);
         let any_emitted_owned = candidates
             .iter()
             .flatten()
@@ -366,13 +362,7 @@ impl<'ast> CodeGenerator<'ast> {
             return;
         }
         let idx = sig.arg_param_index(arg_index);
-        let simple = callee_name.rsplit("::").next().unwrap_or(callee_name);
-        let mut_arg_emitted = self
-            .function_emitted_mut_arg_indices
-            .get(callee_name)
-            .or_else(|| self.function_emitted_mut_arg_indices.get(simple))
-            .is_some_and(|indices| indices.contains(&arg_index));
-        if mut_arg_emitted {
+        if self.callee_emits_mut_slot(callee_name, Some(sig), arg_index) {
             return;
         }
         let Some(formal) = sig.formal_param_type(idx) else {

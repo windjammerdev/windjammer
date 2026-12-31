@@ -74,7 +74,7 @@ pub use crate::parser::ast::*;
 // ============================================================================
 
 /// A structured diagnostic emitted during parsing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseWarning {
     pub message: String,
     pub file: Option<String>,
@@ -130,6 +130,14 @@ pub struct Parser {
     pub(crate) in_unary_operand: bool,
     /// Node spans (on for `new_with_source`, off for `new` unless `enable_span_log()` is called).
     pub(crate) span_log: std::cell::RefCell<Option<crate::parser::span_log::SpanLog>>,
+}
+
+/// The text of a `Token::Invalid`, located at the problem itself.
+pub(crate) fn lexical_error(message: &str, at: &crate::lexer::TokenWithLocation) -> String {
+    format!(
+        "Lexical error: {} (at line {}, column {})",
+        message, at.src_line, at.src_column
+    )
 }
 
 impl Parser {
@@ -251,10 +259,7 @@ impl Parser {
         self.tokens
             .iter()
             .filter_map(|t| match &t.token {
-                Token::Invalid(m) => Some(format!(
-                    "Lexical error: {} (at line {}, column {})",
-                    m, t.src_line, t.src_column
-                )),
+                Token::Invalid(m) => Some(lexical_error(m, t)),
                 _ => None,
             })
             .collect()

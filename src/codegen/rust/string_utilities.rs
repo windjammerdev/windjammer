@@ -477,9 +477,9 @@ pub fn param_is_rust_string_ref(param_type: &Type) -> bool {
 pub fn is_string_const_identifier(
     name: &str,
     auto_clone: Option<&crate::auto_clone::AutoCloneAnalysis>,
-    module_string_consts: Option<&std::collections::HashSet<String>>,
+    string_consts: Option<&std::collections::HashSet<String>>,
 ) -> bool {
-    module_string_consts.is_some_and(|s| s.contains(name))
+    string_consts.is_some_and(|s| s.contains(crate::type_classification::std_type_name(name)))
         || auto_clone.is_some_and(|a| a.string_literal_vars.contains(name))
 }
 

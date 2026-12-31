@@ -225,6 +225,9 @@ fn register_fs(r: &mut Registry) {
     r.func("fs::read", |it, a| {
         let p = arg_str(&a, 0, "read")?;
         let read = read_file_bytes(it, &p)?;
+        if let Err(e) = &read {
+            it.note_read_failed(&p, e);
+        }
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),
             Err(e) => Value::err(Value::str(e.to_string())),
@@ -582,13 +585,6 @@ fn register_uuid_log_strings(r: &mut Registry) {
         ))
     });
     r.func("strings::is_empty", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_empty")?.is_empty())));
-    r.func("strings::replacen", |_, a| {
-        Ok(Value::str(arg_str(&a, 0, "replacen")?.replacen(
-            arg_str(&a, 1, "replacen")?.as_str(),
-            arg_str(&a, 2, "replacen")?.as_str(),
-            arg_usize(&a, 3, "replacen")?,
-        )))
-    });
 }
 
 fn uuid_text(b: &[u8; 16]) -> String {

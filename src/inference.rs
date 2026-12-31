@@ -30,6 +30,18 @@
 use crate::parser::{BinaryOp, Expression, FunctionDecl, Item, Statement, TypeParam};
 use std::collections::{HashMap, HashSet};
 
+/// Is the written bound `written` the std trait `inferred`? `Into<string>` covers an inferred `Into`, and
+/// `std::fmt::Display` an inferred `Display`.
+pub(crate) fn bound_covers(written: &str, inferred: &str) -> bool {
+    let name = written.split('<').next().unwrap_or(written);
+    let name = if name.starts_with("std::") {
+        name.rsplit("::").next().unwrap_or(name)
+    } else {
+        name
+    };
+    name == inferred
+}
+
 /// Collect inferred trait bounds for all functions and impl methods in a program.
 ///
 /// This eliminates the duplicated loop pattern found in compilation_pipeline,
@@ -70,21 +82,56 @@ pub struct TraitConstraint {
 pub struct InferredBounds {
     /// Map from type parameter name to set of trait names
     pub bounds: HashMap<String, HashSet<String>>,
+    /// The bounds that only a call asks for, (parameter, trait), with the method called (`x.hash()`): none is needed
+    /// where a bound the program wrote already declares that method.
+    called: HashMap<(String, String), &'static str>,
 }
 
 impl InferredBounds {
     pub fn new() -> Self {
         InferredBounds {
             bounds: HashMap::new(),
+            called: HashMap::new(),
         }
     }
 
     /// Add a constraint to the inferred bounds
     pub fn add_constraint(&mut self, type_param: String, trait_name: String) {
+        self.called
+            .remove(&(type_param.clone(), trait_name.clone()));
         self.bounds
             .entry(type_param)
             .or_default()
             .insert(trait_name);
+    }
+
+    /// Add the bound that a call of the trait's `method` on a value of type `type_param` asks for.
+    fn add_called(&mut self, type_param: String, trait_name: &str, method: &'static str) {
+        if self
+            .bounds
+            .entry(type_param.clone())
+            .or_default()
+            .insert(trait_name.to_string())
+        {
+            self.called
+                .insert((type_param, trait_name.to_string()), method);
+        }
+    }
+
+    /// These bounds, but for those asked for only by calls of a method that `declared(parameter, method)` says a written
+    /// bound of the parameter has.
+    pub fn without_declared_methods(&self, declared: impl Fn(&str, &str) -> bool) -> Self {
+        let mut rest = self.clone();
+        for ((param, trait_name), _) in self
+            .called
+            .iter()
+            .filter(|((param, _), method)| declared(param, method))
+        {
+            if let Some(traits) = rest.bounds.get_mut(param) {
+                traits.remove(trait_name);
+            }
+        }
+        rest
     }
 
     /// Get sorted trait bounds for a type parameter
@@ -99,6 +146,19 @@ impl InferredBounds {
             .unwrap_or_default()
     }
 
+    /// The same bounds with every trait named by `name`.
+    pub fn map_traits(&self, name: impl Fn(&str) -> String) -> Self {
+        let named = |traits: &HashSet<String>| traits.iter().map(|t| name(t)).collect();
+        InferredBounds {
+            bounds: self
+                .bounds
+                .iter()
+                .map(|(param, traits)| (param.clone(), named(traits)))
+                .collect(),
+            called: HashMap::new(),
+        }
+    }
+
     /// Merge explicit bounds from the AST with inferred bounds
     pub fn merge_with_explicit(&self, type_params: &[TypeParam]) -> Vec<TypeParam> {
         type_params
@@ -109,10 +169,7 @@ impl InferredBounds {
                 // Add inferred bounds that aren't already explicit
                 if let Some(inferred) = self.bounds.get(&param.name) {
                     for trait_name in inferred {
-                        // An explicit `Into<string>` already covers an inferred `Into`.
-                        let covered = merged_bounds
-                            .iter()
-                            .any(|b| b.split('<').next() == Some(trait_name.as_str()));
+                        let covered = merged_bounds.iter().any(|b| bound_covers(b, trait_name));
                         if !covered && !merged_bounds.contains(trait_name) {
                             merged_bounds.push(trait_name.clone());
                         }
@@ -412,7 +469,9 @@ impl InferenceEngine {
                 ..
             } => {
                 if let Some(entry) = TRAIT_METHOD_REGISTRY.iter().find(|e| e.method == method) {
-                    self.infer_trait_for_expression(object, entry.trait_name, bounds);
+                    if let Some(type_param) = self.extract_type_param(object) {
+                        bounds.add_called(type_param, entry.trait_name, entry.method);
+                    }
                 }
 
                 // Recurse

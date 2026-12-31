@@ -4,7 +4,7 @@ Where the implementation disagrees with ADR-0001/0002/0015, with the spec (`infe
 Observed 2026-10-11 on the tree at commit `04c23fa8` (+ provenance tooling). Every repro was compiled with
 `wj build --no-cargo`, and the generated Rust was fed to `rustc --edition 2021`; "rustc rejects" means that run failed.
 Repros that rustc rejects are executable in `tests/inference_corpus/*.wj` (run by
-`tests/inference_differential_test.rs`, listed in `.config/known-test-failures.txt`).
+`tests/inference_differential_test.rs`, listed in `.config/known-test-failures.d`).
 
 Severity: **S1** generated Rust does not compile; **S2** valid Rust, but behavior differs from the rule
 (spurious clone, wrong width, over-ownership); **S3** structural (several owners, no user-visible symptom yet).
@@ -127,7 +127,7 @@ read-only `o.is_some()` emits `&Option<String>`.
 `fn store_name(h: Holder, n: string) { h.tag = n }` emits `n: &str` and `h.tag = n.to_string()`, while
 `fn push_bag(b: Bag, s: string) { b.items.push(s) }` emits `s: String`. Two models for "parameter stored in a
 field". This is the question behind `docs/known-issues/ownership-and-width-ratchet-residue.md` section 2 (the
-`path_and_bytes_borrow_tests` entries); an ADR must pick one before either side is changed.
+`path_and_bytes_borrow_tests` entries). Decided by ADR-0051 D1: stored is owned, also through a field assignment.
 
 ## D-OWN-PUB Visibility changes parameter mode (S2)
 `fn unused(v: Vec<int>, s: string) {}` emits `_v: Vec<i64>, s: &str`; the `pub` version emits `s: String`
@@ -192,10 +192,9 @@ for x in w { u = u + x }
 ```
 emits `u: i64`, `w: Vec<i32>` (rustc E0277: `i64 += i32`). NUM-PROPAGATE requires one class.
 
-## D-NUM-CLOSURE-LEN `len()` in a closure body is not converted (S1)
-`tests/inference_corpus/closure_len_width.wj`: `|x: int| x + v.len()` emits `x + v.len()` (`i64 + usize`); the same
-expression outside a closure gets `as i64`. The conversion is applied in expression generation, which does not reach
-closure bodies.
+## D-NUM-CLOSURE-LEN `len()` in a closure body is converted (closed)
+`tests/inference_corpus/closure_len_width.wj`: `|x: int| x + v.len()` emitted `x + v.len()` (`i64 + usize`). A closure's
+written parameter types now reach its body, so the length is converted there as it is outside a closure.
 
 ## D-INTERP-CLOSURE-NONE Interpreter: closure calls evaluate to None (S2, not inference)
 `let f = |x: int| x + 1; println("${f(1)}")` prints `None` under `wj run --interpret` on the reference build. Found by the

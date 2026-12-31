@@ -444,12 +444,7 @@ impl<'ast> CodeGenerator<'ast> {
                 return Some(if matches!(receiver.ownership, OwnershipHint::Mut) { OwnershipMode::MutBorrowed } else { OwnershipMode::Borrowed });
             }
             if let Some(trait_name) = &self.current_trait_impl_name {
-                let methods = self.analyzed_trait_methods.get(trait_name).or_else(|| {
-                    trait_name
-                        .rfind("::")
-                        .map(|i| &trait_name[i + 2..])
-                        .and_then(|key| self.analyzed_trait_methods.get(key))
-                });
+                let methods = self.implemented_trait_methods();
                 if let Some(trait_method) = methods.and_then(|m| m.get(func_name)) {
                     // The trait's declared receiver is the contract (W0016).
                     match trait_method.decl.parameters.first().and_then(declared_receiver) {
@@ -478,14 +473,13 @@ impl<'ast> CodeGenerator<'ast> {
                 // - Operator traits (Add, Sub, etc.) require consuming self
                 // - Derive traits (Display, Debug, etc.) require &self
                 // - Custom traits: check signature registry first, then body analysis
-                let base_trait = trait_name
-                    .rfind("::")
-                    .map(|i| &trait_name[i + 2..])
-                    .unwrap_or(trait_name);
+                let builtin = self.implemented_builtin();
                 return Some(
-                    if crate::type_classification::is_owned_self_trait(base_trait) {
+                    if builtin
+                        .is_some_and(|t| t.is_consuming_operator() || t.is_consuming_conversion())
+                    {
                         OwnershipMode::Owned
-                    } else if crate::type_classification::is_ref_receiver_trait(base_trait) {
+                    } else if builtin.is_some_and(|t| t.reads_receiver()) {
                         OwnershipMode::Borrowed
                     } else {
                         // Check signature registry for the trait method's self ownership.
@@ -519,13 +513,22 @@ impl<'ast> CodeGenerator<'ast> {
         trait_name: &str,
         method_name: &str,
     ) -> Option<OwnershipMode> {
-        let base_trait = trait_name
-            .rfind("::")
-            .map(|i| &trait_name[i + 2..])
-            .unwrap_or(trait_name);
+        let builtin = self.builtin_trait(trait_name);
+        let rust_path = builtin.map_or(trait_name, |t| t.rust_path());
+        // where the program has a trait of this name too, the bare key is that one's
+        let base_trait = match builtin {
+            Some(t) if self.idiom.traits.is_taken(t) => rust_path,
+            _ => crate::type_classification::type_name_leaf(trait_name),
+        };
+        let trait_name = if builtin.is_some() {
+            base_trait
+        } else {
+            trait_name
+        };
 
         // Try various qualified name patterns
         let patterns = [
+            format!("{}::{}", rust_path, method_name),
             format!("{}::{}", base_trait, method_name),
             format!("{}::{}", trait_name, method_name),
         ];
@@ -697,10 +700,12 @@ impl<'ast> CodeGenerator<'ast> {
     /// A trait impl's non-`self` formal is the trait's (E0053): the trait method's mode for the parameter at the
     /// same position, raised to `&mut` when an impl body mutates it (SPEC-OWN-004). `None` when the trait has no
     /// analysis for the method.
-    pub(super) fn trait_formal_mode(&self, method: &str, param_idx: usize) -> Option<OwnershipMode> {
-        let trait_name = self.current_trait_impl_name.as_deref()?;
-        let key = trait_name.rsplit("::").next().unwrap_or(trait_name);
-        let trait_fn = self.analyzed_trait_methods.get(trait_name).or_else(|| self.analyzed_trait_methods.get(key))?.get(method)?;
+    pub(super) fn trait_formal_mode(
+        &self,
+        method: &str,
+        param_idx: usize,
+    ) -> Option<OwnershipMode> {
+        let trait_fn = self.implemented_trait_methods()?.get(method)?;
         let trait_param = trait_fn.decl.parameters.get(param_idx)?;
         trait_fn.inferred_ownership.get(&trait_param.name).copied()
     }

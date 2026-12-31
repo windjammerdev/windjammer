@@ -144,4 +144,11 @@ mod tests {
         let src = "struct S {}\nimpl S {\n    @test\n    fn test_in_impl() {}\n    fn test_with_arg(x: int) {}\n}\n";
         assert_eq!(tests_in(src), vec!["S::test_in_impl"]);
     }
+
+    #[test]
+    fn an_impl_inside_a_module_has_no_runnable_tests() {
+        let method = "struct S {}\nimpl S {\n    fn test_new() {}\n}\n";
+        assert_eq!(tests_in(method).len(), 1);
+        assert!(tests_in(&format!("mod inner {{\n{method}}}\n")).is_empty());
+    }
 }

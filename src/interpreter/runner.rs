@@ -83,6 +83,8 @@ struct Shares {
     fast: std::cell::RefCell<super::engine::FastHits>,
     /// `wj test --interpret --timeout`: the running test, watched by the timeout thread.
     watch: Option<Watch>,
+    /// `wj test --interpret --limits`: the resource limits every test's interpreter runs under.
+    limits: Option<super::limits::LimitSpec>,
 }
 use super::engine::Interpreter;
 
@@ -213,7 +215,9 @@ pub struct RunOptions {
     pub binds: Vec<String>,
     /// `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`.
     pub limits: Option<String>,
-    /// `--result-json FILE`: exit status, effects used and resource use, as JSON.
+    /// `--result-json FILE`: exit status, effects used and resource use, as JSON: `fuel_used` (what `--limits fuel`
+    /// counts), `peak_mem_mb` (peak resident memory of the process; null when the host cannot say), `effect_calls`,
+    /// `output_bytes`. Written to a temporary file and renamed, so a reader never sees a half-written result.
     pub result_json: Option<PathBuf>,
     /// `--no-jit` / `WJ_JIT=0`: no machine code for hot integer functions (ADR-0020).
     pub no_jit: bool,
@@ -287,7 +291,10 @@ fn pair_run(file: &Path, resolved: bool, opts: &RunOptions) -> (i32, String, Str
         it.jit_loop_hot = n;
     }
     if super::caps::manifest_dir(file).is_some() {
-        it.virtual_cwd = project_cwd(file);
+        match project_cwd(file) {
+            Ok(d) => it.virtual_cwd = d,
+            Err(m) => return (1, String::new(), format!("error: {m}\n")),
+        }
     }
     match super::caps::gate_for_run(file, false, &[], false, &opts.caps_mode) {
         Ok(gate) => it.set_caps(gate),
@@ -374,9 +381,16 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         } else if opts.allow_network {
             it.set_http_mode(super::builtins::std_http::HttpMode::Real);
         }
-        // a project's relative paths mean its manifest directory (where its grant is anchored), whether or not a grant is enforced
+        // a project's relative paths mean its manifest directory (where its grant is anchored), whether or not a grant is
+        // enforced; or the launch directory, the process's own, with `[run] working-directory = "launch"`
         if super::caps::manifest_dir(&entry).is_some() {
-            it.virtual_cwd = project_cwd(&entry);
+            match project_cwd(&entry) {
+                Ok(d) => it.virtual_cwd = d,
+                Err(m) => {
+                    eprintln!("error: {m}");
+                    return RunOutcome::Exited(1);
+                }
+            }
         }
         match super::caps::gate_for_run(&entry, opts.sandbox, &opts.allow, opts.allow_network, &opts.caps_mode) {
             Ok(gate) => it.set_caps(gate),
@@ -427,15 +441,15 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             return RunOutcome::Exited(exit_code_for(&e));
         }
         crate::debug_env::phase("load");
-        // `extern fn`s nothing serves: the default `wj run` picks the compiled path (it links them) before any effect; an
+        // `extern fn`s and Rust crate calls nothing serves: the default `wj run` picks the compiled path (it links them) before any effect; an
         // interpreted run proceeds, warns here, and traps at a call that executes
         if fallback {
-            if let Some((_, e)) = it.unbridged_externs.first() {
-                return RunOutcome::NeedsCompiled(e.clone());
+            if let Some(u) = it.unserved_calls.first() {
+                return RunOutcome::NeedsCompiled(u.error.clone());
             }
         }
         if !opts.json_errors {
-            eprint!("{}", it.unbridged_extern_warnings());
+            eprint!("{}", it.unserved_call_warnings());
         }
         if hot {
             it.enable_hot_reload();
@@ -453,16 +467,27 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         crate::debug_env::phase("main");
         if it.jit_debug {
             eprintln!("{}", it.fast.line());
-            eprintln!("{}", it.fallback.line());
+            eprintln!("{}", it.fallback.line(&it.walked));
         }
         if let Some(p) = &opts.result_json {
-            let (steps, effect_calls, output_bytes) = it.usage();
-            let doc = serde_json::json!({ "exit": code, "effects_used": it.effects_used(), "steps": steps, "effect_calls": effect_calls, "output_bytes": output_bytes });
-            if let Err(e) = std::fs::write(p, doc.to_string()) {
+            let (fuel_used, effect_calls, output_bytes) = it.usage();
+            let doc = serde_json::json!({ "exit": code, "effects_used": it.effects_used(), "fuel_used": fuel_used, "peak_mem_mb": it.peak_mem_mb(), "effect_calls": effect_calls, "output_bytes": output_bytes });
+            if let Err(e) = write_atomically(p, &doc.to_string()) {
                 eprintln!("error: cannot write {}: {e}", p.display());
             }
         }
         RunOutcome::Exited(code)
+    })
+}
+
+/// Write `text` to a sibling temporary file and rename it over `path`.
+fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".tmp{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
     })
 }
 
@@ -592,6 +617,8 @@ pub struct TestResult {
     pub name: String,
     pub passed: bool,
     pub message: String,
+    /// The `--limits` limit the test exceeded (`fuel`, `wall`, `mem`, `calls`, `output`).
+    pub limit: Option<String>,
 }
 
 /// One test to run, as discovered by `wj test`'s shared discovery (`test_runner::test_discovery`).
@@ -619,7 +646,7 @@ pub fn run_specs_simulated(specs: Vec<TestSpec>, sim: Option<SimRun>) -> Vec<Tes
 /// `run_specs_simulated` with the crate host for the project's Rust crate calls (ADR-0031): one host process
 /// serves every test of the run.
 pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<super::crate_host::CrateHost>, switches: JitSwitches) -> Vec<TestResult> {
-    run_specs_debugged(specs, sim, crates, switches, None)
+    run_specs_debugged(specs, sim, crates, switches, None, None)
 }
 
 /// `run_specs_with`, with `timeout`: a test still running after it stops the run, naming the test and its file
@@ -632,9 +659,10 @@ pub fn run_specs_watched(
     switches: JitSwitches,
     timeout: Option<std::time::Duration>,
     json: bool,
+    limits: Option<super::limits::LimitSpec>,
 ) -> (Vec<TestResult>, Option<super::test_watchdog::TimeoutReport>) {
     let watchdog = timeout.map(|t| super::test_watchdog::Watchdog::start(t, json));
-    let results = run_specs_debugged(specs, sim, crates, switches, watchdog.as_ref().map(|w| w.tracker()));
+    let results = run_specs_debugged(specs, sim, crates, switches, watchdog.as_ref().map(|w| w.tracker()), limits);
     let timed_out = watchdog.as_ref().and_then(|w| w.tracker().fired());
     (results, timed_out)
 }
@@ -646,11 +674,12 @@ fn run_specs_debugged(
     crates: Option<super::crate_host::CrateHost>,
     switches: JitSwitches,
     watch: Option<Watch>,
+    limits: Option<super::limits::LimitSpec>,
 ) -> Vec<TestResult> {
     let share = std::sync::Arc::new(WidthShare::new());
     let parse = std::sync::Arc::new(ParseShare::new());
     let debug = switches.jit_debug || crate::debug_env::enabled("WJ_JIT_DEBUG");
-    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches, watch);
+    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches, watch, limits);
     if debug {
         eprintln!("{}", fast.line());
         eprintln!("{}", parse.line());
@@ -672,8 +701,9 @@ fn run_specs_core(
     parse: Option<std::sync::Arc<ParseShare>>,
     switches: JitSwitches,
     watch: Option<Watch>,
+    limits: Option<super::limits::LimitSpec>,
 ) -> (Vec<TestResult>, super::engine::FastHits) {
-    let shares = Shares { width, parse, switches, fast: Default::default(), watch };
+    let shares = Shares { width, parse, switches, fast: Default::default(), watch, limits };
     with_big_stack(move || {
         let crates = crates.map(std::rc::Rc::new);
         let share = &shares;
@@ -683,6 +713,8 @@ fn run_specs_core(
             if share.watch.as_ref().is_some_and(|w| w.fired().is_some()) {
                 break;
             }
+            // a test that ran past `--limits` fails; the others still run (each starts its own count) and the caller
+            // exits 124 at the end (`TestResult::limit`)
             results.push(match &sim {
                 None => run_one_test(&spec, None, crates.as_ref(), share),
                 Some(s) => run_seeds(&spec, s, crates.as_ref(), share),
@@ -715,7 +747,7 @@ fn run_seeds(spec: &TestSpec, s: &SimRun, crates: Option<&std::rc::Rc<super::cra
             return TestResult { message, ..r };
         }
     }
-    TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new() }
+    TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new(), limit: None }
 }
 
 /// Ends the test the watchdog is watching when it goes out of scope, on any path out of `run_one_test`.
@@ -752,7 +784,18 @@ fn run_one_test(
     let mut it = Interpreter::new_capturing();
     // A test of a nested project (`sub/wj.toml`) run from an outer root: relative paths mean the test's own project, as
     // when run from `sub/` (the compiled harness does the same, `mark_tests`); its grant is that project's.
-    it.virtual_cwd = project_cwd(&spec.file);
+    it.virtual_cwd = match project_cwd(&spec.file) {
+        Ok(d) => d,
+        Err(m) => {
+            return TestResult {
+                file: spec.file,
+                name: spec.display_name,
+                passed: false,
+                message: m,
+                limit: None,
+            }
+        }
+    };
     it.width_share = share.width.clone();
     it.parse_share = share.parse.clone();
     share.switches.apply(&mut it);
@@ -766,6 +809,12 @@ fn run_one_test(
     it.guard_stack();
     // the resolved engine, as `wj run` (ADR-0020); the walker runs what it does not compile
     it.set_engine_resolved(!walker);
+    if let Some(l) = &share.limits {
+        // as `wj run --limits`: fuel and wall are ticked by the tree walker, each test starting its own count
+        it.set_limits(l.clone());
+        it.limit_mem_from_here();
+        it.set_engine_resolved(false);
+    }
     // tests are sandboxed like `wj run` (ADR-0021): the project's [capabilities], else the local profile
     let scratch = super::caps::Scratch::new();
     match super::caps::gate_for_run(&spec.file, false, &[], false, "") {
@@ -776,7 +825,7 @@ fn run_one_test(
                 None => g,
             }
         })),
-        Err(m) => return TestResult { file: spec.file, name: spec.display_name, passed: false, message: m },
+        Err(m) => return TestResult { file: spec.file, name: spec.display_name, passed: false, message: m, limit: None },
     }
     if !spec.durable_sites.is_empty() {
         it.enable_durable(spec.durable_sites.clone(), Default::default());
@@ -788,10 +837,19 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
+    // a test that would pass after reading a file it never probed, and that was not there, fails instead (read_watch.rs)
+    it.watch_reads(
+        scratch
+            .iter()
+            .map(|s| s.path().to_path_buf())
+            .chain([super::caps::system_temp_dir()])
+            .collect(),
+    );
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
             it.run_test(&path, spec.assoc.as_deref(), &spec.name)
+                .and_then(|()| it.missing_read_failure().map_or(Ok(()), Err))
         }
         Err(e) => Err(e),
     };
@@ -799,32 +857,43 @@ fn run_one_test(
     ending.stopped = matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED);
     drop(ending);
     share.fast.borrow_mut().merge(&it.fast);
+    let limit = outcome.as_ref().err().and_then(super::limits::limit_name).map(str::to_string);
     let (passed, message) = match outcome {
         Ok(()) => (true, it.property_cases.map(|n| format!("{n} cases")).unwrap_or_default()),
         Err(e) => (false, e.render()),
     };
-    TestResult { file: spec.file, name: spec.display_name, passed, message }
+    TestResult { file: spec.file, name: spec.display_name, passed, message, limit }
 }
 
-/// The directory relative paths mean for `file`. A project (a `wj.toml` at or above the file): always its manifest
-/// directory, the base its capability grant is anchored to and the static pass resolves against, whatever directory the
-/// process was started in (a subfolder of the project included). A lone file: its directory, when the process is
-/// elsewhere. The process keeps its directory (see `virtual_cwd.rs`).
-pub(crate) fn project_cwd(file: &Path) -> Option<PathBuf> {
+/// The directory relative paths mean for `file` (`None`: the process's own). A project (a `wj.toml` at or above the
+/// file): its manifest directory, the base its capability grant is anchored to and the static pass resolves against,
+/// whatever directory the process was started in (a subfolder of the project included); with `[run] working-directory
+/// = "launch"`, the process's own directory, read from the operating system (`run_dir.rs`). A lone file: its
+/// directory, when the process is elsewhere. The process keeps its directory (see `virtual_cwd.rs`). Err: the manifest's
+/// `[run]` table is invalid.
+pub(crate) fn project_cwd(file: &Path) -> Result<Option<PathBuf>, String> {
     let root = super::caps::project_root(file);
-    if super::caps::manifest_dir(file).is_none() {
-        let cwd = std::env::current_dir().ok()?;
+    if super::caps::manifest_dir(file).is_some() {
+        if super::caps::run_working_directory(file)?
+            == crate::ir::effect_facts::WorkingDirectory::Launch
+        {
+            return Ok(None);
+        }
+    } else {
+        let Ok(cwd) = std::env::current_dir() else {
+            return Ok(None);
+        };
         if std::fs::canonicalize(&cwd)
             .unwrap_or(cwd)
             .starts_with(&root)
         {
-            return None;
+            return Ok(None);
         }
     }
-    std::fs::canonicalize(&root)
+    Ok(std::fs::canonicalize(&root)
         .ok()
         .filter(|r| r.is_dir())
-        .map(super::virtual_cwd::stored_cwd)
+        .map(super::virtual_cwd::stored_cwd))
 }
 
 /// Put the interpreter in the simulated world for `cfg.seed`: virtual clock, seeded random numbers, scheduler and hash

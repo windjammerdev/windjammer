@@ -230,6 +230,7 @@ Every normative rule and the executable examples (under `tests/spec/`) that chec
 | SPEC-NUM-025 | numeric.md | `numeric/SPEC-NUM-025.wj` |
 | SPEC-NUM-026 | numeric.md | `numeric/SPEC-NUM-026.wj` |
 | SPEC-NUM-027 | numeric.md | `numeric/SPEC-NUM-027.wj` |
+| SPEC-NUM-028 | numeric.md | `numeric/SPEC-NUM-028.wj` |
 | SPEC-OPT-001 | optionals.md | `optionals/SPEC-OPT-001.wj` |
 | SPEC-OPT-002 | optionals.md | `optionals/SPEC-OPT-002.wj` |
 | SPEC-OPT-003 | optionals.md | `optionals/SPEC-OPT-003.wj` |
@@ -286,6 +287,7 @@ Every normative rule and the executable examples (under `tests/spec/`) that chec
 | SPEC-STMT-011 | statements.md | `statements/SPEC-STMT-011.wj` |
 | SPEC-STMT-012 | statements.md | `statements/SPEC-STMT-012.wj` |
 | SPEC-STMT-013 | statements.md | `statements/SPEC-STMT-013.wj` |
+| SPEC-STMT-014 | statements.md | `statements/SPEC-STMT-014.wj` |
 | SPEC-STR-001 | strings.md | `strings/SPEC-STR-001.wj` |
 | SPEC-STR-002 | strings.md | `strings/SPEC-STR-002.wj` |
 | SPEC-STR-003 | strings.md | `strings/SPEC-STR-003.wj` |

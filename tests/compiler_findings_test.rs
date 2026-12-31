@@ -14,7 +14,7 @@
 //!
 //! One test per finding class. Numeric-width classes (F4, F5) are acceptance tests owned by the
 //! numeric solver; cross-module ownership classes (F7-F9) are owned by the convergence stream.
-//! Open ones are listed in `.config/known-test-failures.txt`; notes in `docs/known-issues/dogfood-findings.md`.
+//! Open ones are listed in `.config/known-test-failures.d`; notes in `docs/known-issues/dogfood-findings.md`.
 
 use std::fs;
 use std::process::Command;

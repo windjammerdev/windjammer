@@ -29,6 +29,8 @@ module paths of a program, shared by the compiler, the resolver and the interpre
 modules its `use` lines reach), shared by `wj build` and the `wj test` harness so both declare the same modules.
 `script_modules::{walk, reached_files, start_of}`: the modules a program started from one file reaches; one walk for the
 checker (`Reach::Build`, every file a build or a run can load) and the interpreter (`Reach::Roots`).
+`std_names`: what a build asks for a parsed program whose `use std::.. as ..` names (and std items that a module passes on
+with `pub use`) are spelled as std spells them (`resolve::by_std_path`, `resolve::StdReexports`).
 `sources::package_crate_root`: the package and crate root a test file runs in, for the interpreter and `wj test`'s checks.
 `sources::{test_program_sources, TestProgram}`: the files of the program a package's test file runs in and the module
 path it is mounted at, shared by the interpreter's loader and `wj test --reaching`.
