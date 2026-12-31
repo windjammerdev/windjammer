@@ -50,7 +50,7 @@ pub(super) fn match_stmt(cx: &mut Cx, value: E, arms: &'static [MatchArm<'static
         return None;
     }
     let lookup = super::mapfast::map_get(cx, value);
-    let opt_arms = lookup.is_some() && arms.iter().all(|a| opt_arm(a).is_some());
+    let opt_arms = lookup.is_some() && arms.iter().all(|a| opt_arm(cx.it, cx.module, a).is_some());
     let scrut = raw(cx, value)?.0;
     let mut by_ref = cx.it.fast_off("matchval");
     let mut compiled = Vec::with_capacity(arms.len());
@@ -60,7 +60,7 @@ pub(super) fn match_stmt(cx: &mut Cx, value: E, arms: &'static [MatchArm<'static
         island::pattern_names(&arm.pattern, &mut names);
         // a bare `None` or unit-variant name is a value pattern to the walker, never a binding: no slot,
         // so the body's `None` (or variant) is the variant, not an unbound local
-        names.retain(|n| !value_pattern(cx.it, &arm.pattern, n));
+        names.retain(|n| !value_pattern(cx.it, cx.module, &arm.pattern, n));
         // a map lookup's arm that only reads its binding keeps it unboxed (unless the body still
         // needs a box, which the compile fixpoint then gives it)
         let unboxed = opt_arms && !cx.it.fast_off("unboxed") && reads_only(arm.body, &names);
@@ -75,9 +75,19 @@ pub(super) fn match_stmt(cx: &mut Cx, value: E, arms: &'static [MatchArm<'static
         cx.leave();
         let (body, r) = body?;
         by_ref |= r;
-        compiled.push(Arm { pat: &arm.pattern, slots, plain, guard, body });
+        compiled.push(Arm {
+            pat: &arm.pattern,
+            slots,
+            plain,
+            guard,
+            body,
+        });
     }
-    let fast = lookup.zip(arms.iter().map(opt_arm).collect::<Option<Vec<Opt>>>());
+    let fast = lookup.zip(
+        arms.iter()
+            .map(|a| opt_arm(cx.it, cx.module, a))
+            .collect::<Option<Vec<Opt>>>(),
+    );
     let code: Code = Box::new(move |it, b| {
         it.fast.matchval += !by_ref as u64;
         if let Some((get, kinds)) = &fast {
@@ -151,15 +161,21 @@ enum Opt {
     Any,
 }
 
-fn opt_arm(arm: &MatchArm<'static>) -> Option<Opt> {
+fn opt_arm(it: &Interpreter, module: usize, arm: &MatchArm<'static>) -> Option<Opt> {
     use crate::parser::EnumPatternBinding as P;
     if arm.guard.is_some() {
         return None;
     }
     match &arm.pattern {
         Pattern::Wildcard => Some(Opt::Any),
-        Pattern::EnumVariant(n, P::Single(_)) if n == "Some" || n == "Option::Some" => Some(Opt::Some(true)),
-        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => Some(Opt::Some(false)),
+        Pattern::EnumVariant(n, P::Single(b))
+            if (n == "Some" || n == "Option::Some") && it.pattern_const(module, b).is_none() =>
+        {
+            Some(Opt::Some(true))
+        }
+        Pattern::EnumVariant(n, P::Wildcard) if n == "Some" || n == "Option::Some" => {
+            Some(Opt::Some(false))
+        }
         Pattern::EnumVariant(n, P::None) if n == "None" || n == "Option::None" => Some(Opt::None),
         // a bare `None` parses as an identifier, which the walker matches as the unit variant
         Pattern::Identifier(n) if n == "None" => Some(Opt::None),
@@ -220,27 +236,34 @@ fn stmt_reads_only(s: &Statement<'static>, names: &[&str]) -> bool {
 
 /// Is `n` named in `p` only as an identifier pattern the walker matches as a value (`match_pattern`:
 /// `None` or a known enum variant name), so the arm binds nothing by that name?
-pub(super) fn value_pattern(it: &Interpreter, p: &'static Pattern<'static>, n: &str) -> bool {
-    if n != "None" && !it.is_known_variant_name(n) {
+pub(super) fn value_pattern(
+    it: &Interpreter,
+    module: usize,
+    p: &'static Pattern<'static>,
+    n: &str,
+) -> bool {
+    // a name declared `const` is compared by value, never bound
+    let konst = it.pattern_const(module, n).is_some();
+    if n != "None" && !it.is_known_variant_name(n) && !konst {
         return false;
     }
-    fn binds(p: &Pattern<'static>, n: &str) -> bool {
+    fn binds(p: &Pattern<'static>, n: &str, konst: bool) -> bool {
         use crate::parser::EnumPatternBinding as B;
         match p {
             // identifier-like patterns with this name are the value patterns themselves
             Pattern::Identifier(_) | Pattern::MutBinding(_) | Pattern::Ref(_) => false,
             Pattern::RefMut(m) => m == n,
-            Pattern::Tuple(ps) => ps.iter().any(|q| binds(q, n)),
-            Pattern::Or(ps) => ps.first().is_some_and(|q| binds(q, n)),
-            Pattern::Reference(q) => binds(q, n),
+            Pattern::Tuple(ps) => ps.iter().any(|q| binds(q, n, konst)),
+            Pattern::Or(ps) => ps.first().is_some_and(|q| binds(q, n, konst)),
+            Pattern::Reference(q) => binds(q, n, konst),
             Pattern::EnumVariant(_, b) => match b {
-                B::Single(m) => m == n,
-                B::Tuple(ps) => ps.iter().any(|q| binds(q, n)),
-                B::Struct(fs, _) => fs.iter().any(|(_, q)| binds(q, n)),
+                B::Single(m) => m == n && !konst,
+                B::Tuple(ps) => ps.iter().any(|q| binds(q, n, konst)),
+                B::Struct(fs, _) => fs.iter().any(|(_, q)| binds(q, n, konst)),
                 _ => false,
             },
             Pattern::Wildcard | Pattern::Literal(_) | Pattern::Range { .. } => false,
         }
     }
-    !binds(p, n)
+    !binds(p, n, konst)
 }

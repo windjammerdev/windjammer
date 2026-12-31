@@ -215,4 +215,19 @@ mod tests {
         let bin = bin_dir();
         assert!(bin.ends_with(".wj/bin"));
     }
+
+    #[test]
+    fn the_repository_is_found_above_the_executable() {
+        let d = tempfile::TempDir::new().unwrap();
+        let exe = d.path().join("repo/target/release/wj");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(d.path().join("repo/Cargo.toml"), "").unwrap();
+        assert_eq!(
+            find_repo_root(&exe),
+            None,
+            "a manifest without src/ is not a checkout"
+        );
+        std::fs::create_dir(d.path().join("repo/src")).unwrap();
+        assert_eq!(find_repo_root(&exe), Some(d.path().join("repo")));
+    }
 }

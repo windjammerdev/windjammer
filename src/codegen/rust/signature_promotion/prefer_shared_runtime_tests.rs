@@ -295,6 +295,88 @@ fn text_demotion_emit_beats_snapshot_that_owns_more_strings() {
     );
 }
 
+/// An importer's stub lends every slot at its call sites (`&str`, `&String`) while its declared formals stay owned
+/// `String`. That is a view of the call, not a demotion of the formal, so it must not outrank the defining module's
+/// mixed `&str` / `String` signature.
+#[test]
+fn importer_call_site_borrow_over_owned_formal_is_not_a_text_demotion() {
+    let str_ref = Type::Reference(Box::new(Type::Custom("str".into())));
+    let mut defining = aging_sig(
+        "require_nonempty",
+        vec![str_ref.clone(), Type::String],
+        vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
+        vec![true, false],
+    );
+    defining.formal_param_types = vec![str_ref.clone(), Type::String];
+    let mut importer = aging_sig(
+        "require_nonempty",
+        vec![str_ref, Type::Reference(Box::new(Type::String))],
+        vec![OwnershipMode::Borrowed, OwnershipMode::Borrowed],
+        vec![true, true],
+    );
+    importer.formal_param_types = vec![Type::String, Type::String];
+    assert!(!defining_text_demotion_beats_owned_string_snapshot(
+        &importer, &defining
+    ));
+    assert!(defining_mixed_owned_emission_beats(&defining, &importer));
+}
+
+/// A method's text demotion is published the way a function's is: the emitted `&str` formal is written into the
+/// registry's formals as well as its call-site types, so the demotion still outranks an owned `String` snapshot
+/// when only formals are read.
+#[test]
+fn method_text_demotion_in_param_types_beats_owned_snapshot() {
+    use crate::analyzer::Analyzer;
+    use crate::codegen::rust::CodeGenerator;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+    use crate::CompilationTarget;
+
+    let source = r#"
+pub struct Greeter {
+    count: int,
+}
+
+impl Greeter {
+    pub fn width(self, name: string) -> int {
+        name.len() + self.count
+    }
+}
+"#;
+    let mut lexer = Lexer::new(source);
+    let tokens = lexer.tokenize_with_locations();
+    let parser = Box::leak(Box::new(Parser::new(tokens)));
+    let program = Box::leak(Box::new(parser.parse().expect("parse")));
+    let mut analyzer = Analyzer::new();
+    let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
+    let mut codegen = CodeGenerator::new_for_module(registry, CompilationTarget::Rust);
+    let generated = codegen.generate_program(program, &analyzed);
+    assert!(
+        generated.contains("name: &str"),
+        "premise: the method's text param is emitted as `&str`. Got:\n{generated}"
+    );
+    let published = codegen
+        .signature_registry
+        .get_signature("Greeter::width")
+        .cloned()
+        .expect("Greeter::width is registered");
+    let str_ref = Type::Reference(Box::new(Type::Custom("str".into())));
+    assert_eq!(
+        published.formal_param_type(1),
+        Some(&str_ref),
+        "the demotion must be in the formal, not only in param_types: {published:?}"
+    );
+    let mut snapshot = published.clone();
+    snapshot.param_types[1] = Type::String;
+    snapshot.formal_param_types = vec![Type::Custom("Greeter".into()), Type::String];
+    snapshot.param_ownership[1] = OwnershipMode::Owned;
+    snapshot.emitted_rust_ref_params = Some(vec![false, false]);
+    assert!(
+        defining_text_demotion_beats_owned_string_snapshot(&published, &snapshot),
+        "the method's `&str` demotion must outrank an owned `String` snapshot: {published:?}"
+    );
+}
+
 #[test]
 fn prefer_shared_ref_keeps_user_join_owned_slot_over_strings_join_delimiter() {
     // Isolate reality: interpolation demotes `base` (`[true, false]`) while
@@ -369,6 +451,7 @@ fn prefer_shared_ref_keeps_user_join_owned_slot_over_strings_join_delimiter() {
         None,
         &local_reg,
         &HashMap::new(),
+        None,
     )
     .expect("refresh");
     assert_eq!(refreshed.name, "join");
@@ -631,6 +714,7 @@ fn refresh_starts_with_haystack_uses_stdlib_runtime_over_wj_owned_stub() {
         Some(&local),
         &local,
         &HashMap::new(),
+        crate::analyzer::SignatureRegistry::stdlib().signature_declared_at("strings::starts_with"),
     )
     .expect("refresh");
     assert_eq!(
@@ -684,6 +768,7 @@ fn refresh_split_delimiter_uses_stdlib_runtime_over_wj_owned_stub() {
         Some(&local),
         &local,
         &HashMap::new(),
+        crate::analyzer::SignatureRegistry::stdlib().signature_declared_at("strings::split"),
     )
     .expect("refresh");
     assert_eq!(
@@ -717,6 +802,7 @@ fn refresh_join_delimiter_uses_runtime_fallback_from_stdlib() {
         Some(&local),
         &local,
         &HashMap::new(),
+        crate::analyzer::SignatureRegistry::stdlib().signature_declared_at("strings::join"),
     )
     .expect("refresh");
     assert_eq!(
@@ -969,6 +1055,7 @@ fn refresh_call_site_prefers_global_bare_pass_demotion_over_importer_stub() {
         Some(&global),
         &local,
         &HashMap::new(),
+        None,
     )
     .expect("refresh");
     assert!(
@@ -1091,6 +1178,7 @@ fn refresh_call_site_prefers_global_mut_bare_pass_demotion_over_importer_stub() 
         Some(&global),
         &local,
         &HashMap::new(),
+        None,
     )
     .expect("refresh");
     assert!(
