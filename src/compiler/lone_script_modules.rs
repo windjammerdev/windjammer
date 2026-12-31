@@ -327,20 +327,50 @@ impl LoneBuild {
     }
 }
 
-/// The generator of `file` learns its source, and the extension traits (methods added to a dependency's type) the files
+/// The struct field types of the modules a single-file build generates besides the entry (the modules it declares
+/// and those its `use crate::..` paths reach), keyed by module-qualified name (`bag::Bag`, inline `mod` included) as
+/// a project build keys them; the generator reads a struct's bare name only where every declaration agrees. Read from
+/// the programs [`LoneBuild`] already parsed.
+pub(super) fn peer_struct_field_types(
+    path: &Path,
+    wj_files: &[PathBuf],
+    build: &LoneBuild,
+    library: bool,
+) -> std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>> {
+    let mut fields = std::collections::HashMap::new();
+    if library || !path.is_file() {
+        return fields;
+    }
+    let mut defining_paths = std::collections::HashMap::new();
+    for module in build.modules.iter().filter(|m| !wj_files.contains(&m.file)) {
+        crate::type_inference::struct_field_registry::merge_struct_fields_from_items(
+            &module.program.items,
+            &module.path,
+            &mut fields,
+            &mut defining_paths,
+        );
+    }
+    fields
+}
+
+/// The generator of `file` learns its source, the field types of the structs its sibling modules declare, and the extension traits (methods added to a dependency's type) the files
 /// of this build declare with the module each is in, so they answer in every module as in a project build.
 pub(super) fn set_file(
     codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
     file: &Path,
     path: &Path,
     wj_files: &[PathBuf],
+    files: &[PathBuf],
+    peer_field_types: &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     library: bool,
-    config: &crate::compiler_config::CompilerConfig,
 ) -> anyhow::Result<()> {
     use crate::codegen::rust::extension_trait_lowering::{
         file_extension_traits, has_inherent_impl,
     };
     codegen.set_source_file(file);
+    if !peer_field_types.is_empty() {
+        codegen.set_global_struct_field_types(peer_field_types.clone());
+    }
     let deps = crate::module_system::project::find_manifest_dir(path)
         .map(|dir| crate::module_system::project::dependency_crate_names(&dir))
         .unwrap_or_default();
@@ -350,8 +380,8 @@ pub(super) fn set_file(
     let roots = module_roots(path);
     let module_of = |f: &Path| module_path_in_build(&roots, path, f);
     let mut traits = Vec::new();
-    for f in lone_script_files(path, wj_files, library, config)? {
-        let (_parser, program) = super::parse_wj_source(&f, &std::fs::read_to_string(&f)?)?;
+    for f in files {
+        let (_parser, program) = super::parse_wj_source(f, &std::fs::read_to_string(f)?)?;
         if has_inherent_impl(&program) {
             // a file of this build is generated without a source root: its traits are named by the file's stem
             let stem = f
@@ -362,7 +392,7 @@ pub(super) fn set_file(
             traits.extend(
                 file_extension_traits(&program, &deps, stem)
                     .into_iter()
-                    .map(|t| (module_of(&f), t)),
+                    .map(|t| (module_of(f), t)),
             );
         }
     }
