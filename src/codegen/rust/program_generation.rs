@@ -3,6 +3,7 @@
 #![allow(clippy::collapsible_if)]
 #![allow(clippy::collapsible_match)]
 
+use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
 use crate::analyzer::*;
 use crate::codegen::rust::generator::CodeGenerator;
 use crate::parser::*;
@@ -291,9 +292,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.collect_declared_type_scope(program);
 
         // PRE-PASS: Module `const string` names — used for owned-String coercion at returns/match arms.
-        for name in Self::stdlib_string_const_names() {
-            self.module_string_consts.insert(name);
-        }
+        self.register_stdlib_string_consts();
         for item in &program.items {
             self.register_module_const_metadata(item);
         }
@@ -419,7 +418,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         // PRE-PASS: Collect import aliases so type_to_rust skips stdlib mappings
         // when the user has defined their own alias (e.g., `use std::collections::HashMap as Map`)
-        self.imported_fn_names = crate::parser::use_imports::imported_paths(&program.items);
+        self.record_imports(program);
         for item in &program.items {
             if let Item::Use {
                 alias: Some(alias_name),
@@ -1280,63 +1279,14 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         glob_reexports.count() >= 2
     }
 
-    /// `pub const FOO: string` names from `std/*.wj` (e.g. `mime::APPLICATION_JSON`).
-    fn stdlib_string_const_names() -> std::collections::HashSet<String> {
-        use std::collections::HashSet;
-        use std::path::Path;
-
-        let mut names = HashSet::new();
-        let std_dir =
-            crate::embedded_assets::materialize_or_warn(crate::embedded_assets::Asset::StdWj);
-        let Some(std_dir) = std_dir else {
-            return names;
-        };
-
-        fn scan_file(path: &Path, names: &mut HashSet<String>) {
-            let Ok(content) = std::fs::read_to_string(path) else {
-                return;
-            };
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if trimmed.starts_with("//") {
-                    continue;
-                }
-                let Some(rest) = trimmed
-                    .strip_prefix("pub const ")
-                    .or_else(|| trimmed.strip_prefix("const "))
-                else {
-                    continue;
-                };
-                let Some((name, ty_part)) = rest.split_once(':') else {
-                    continue;
-                };
-                let name = name.trim();
-                let ty_part = ty_part.trim();
-                if ty_part.starts_with("string") && !name.is_empty() {
-                    names.insert(name.to_string());
-                }
-            }
+    /// Adds the stdlib `const string` names: the set a caller shared, else a fresh scan (builds, `Mode::Off`).
+    fn register_stdlib_string_consts(&mut self) {
+        match self.shared_stdlib_string_consts.clone() {
+            Some(shared) => self.module_string_consts.extend(shared.iter().cloned()),
+            None => self
+                .module_string_consts
+                .extend(scan_stdlib_string_const_names().unwrap_or_default()),
         }
-
-        fn scan_dir(dir: &Path, names: &mut HashSet<String>) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let mod_wj = path.join("mod.wj");
-                    if mod_wj.is_file() {
-                        scan_file(&mod_wj, names);
-                    }
-                } else if path.extension().and_then(|s| s.to_str()) == Some("wj") {
-                    scan_file(&path, names);
-                }
-            }
-        }
-
-        scan_dir(&std_dir, &mut names);
-        names
     }
 
     /// A type declared in this file that did not reach Copy is non-Copy here, whatever a same-named type of another
@@ -1383,6 +1333,9 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
                 name, type_, value, ..
             } => {
                 self.module_const_types.insert(name.clone(), type_.clone());
+                if crate::codegen::rust::const_static_generation::is_heap_list_type(type_) {
+                    self.lazy_static_consts.insert(name.clone());
+                }
                 if crate::codegen::rust::types::is_windjammer_text_type(type_)
                     && matches!(
                         value,
@@ -1550,5 +1503,36 @@ mod import_dedupe_tests {
     fn a_type_imported_twice_by_name_is_still_deduped() {
         let out = CodeGenerator::dedupe_rust_import_lines("use a::Graph;\nuse b::Graph;\n");
         assert_eq!(out, "use a::Graph;");
+    }
+}
+
+#[cfg(test)]
+mod shared_stdlib_string_consts_tests {
+    use super::CodeGenerator;
+    use crate::analyzer::stdlib_string_consts::scan_stdlib_string_const_names;
+    use crate::analyzer::SignatureRegistry;
+    use crate::CompilationTarget;
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    fn generator() -> CodeGenerator<'static> {
+        CodeGenerator::new(SignatureRegistry::new(), CompilationTarget::Rust)
+    }
+
+    #[test]
+    fn a_shared_set_is_used_without_scanning() {
+        let shared: HashSet<String> = ["ONLY_IN_THE_SHARED_SET".to_string()].into();
+        let mut g = generator();
+        g.set_stdlib_string_consts(Some(Arc::new(shared.clone())));
+        g.register_stdlib_string_consts();
+        assert_eq!(g.module_string_consts, shared);
+    }
+
+    #[test]
+    fn without_a_shared_set_the_generator_scans_fresh() {
+        let mut g = generator();
+        g.register_stdlib_string_consts();
+        let fresh = scan_stdlib_string_const_names().expect("embedded stdlib");
+        assert_eq!(g.module_string_consts, fresh);
     }
 }

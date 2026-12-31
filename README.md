@@ -9,7 +9,7 @@ Rust, with ergonomics as its first priority and performance close behind. You wr
 compiler works out the borrows, moves and clones. Iterate instantly in the interpreter, then ship native Rust, or
 target Go, JavaScript and WebAssembly from the same code. Designed for developers and their coding agents alike.
 
-[![CI](https://github.com/jeffreyfriedman/windjammer/actions/workflows/test.yml/badge.svg)](https://github.com/jeffreyfriedman/windjammer/actions/workflows/test.yml)
+[![CI](https://github.com/windjammerdev/windjammer/actions/workflows/test.yml/badge.svg)](https://github.com/windjammerdev/windjammer/actions/workflows/test.yml)
 ![Version](https://img.shields.io/badge/version-0.50.0-blue)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green.svg)](#license)
 
@@ -41,7 +41,7 @@ Builds with Rust 1.100.1 (pinned by `rust-toolchain.toml`; rustup installs it on
 
 <!-- ignore: builds the compiler itself; CI builds wj before running the verified fences below -->
 ```bash,ignore
-git clone https://github.com/jeffreyfriedman/windjammer.git
+git clone https://github.com/windjammerdev/windjammer.git
 cd windjammer && cargo build --release
 export PATH="$PWD/target/release:$PATH"
 ```
@@ -243,9 +243,9 @@ Windjammer is pre-1.0 and moving quickly. Every backend runs the shared conforma
 <!-- wj:gen name=targets_summary -->
 | Backend | Conformance programs passing | Known unsupported |
 |---|---|---|
-| `rust` | 134 | 24 |
-| `go` | 157 | 1 |
-| `js` | 158 | 0 |
+| `rust` | 149 | 10 |
+| `go` | 158 | 1 |
+| `js` | 159 | 0 |
 <!-- wj:end -->
 
 | Area | Tier |
@@ -267,8 +267,8 @@ them. See [benchmarks/README.md](benchmarks/README.md).
 
 ## Ecosystem
 
-- [windjammer-ecosystem](https://github.com/jeffreyfriedman/windjammer-ecosystem): packages and apps written in Windjammer.
-- [windjammer-ui](https://github.com/jeffreyfriedman/windjammer-ui): a reactive UI framework for Windjammer.
+- [windjammer-ecosystem](https://github.com/windjammerdev/windjammer-ecosystem): packages and apps written in Windjammer.
+- [windjammer-ui](https://github.com/windjammerdev/windjammer-ui): a reactive UI framework for Windjammer.
 - Editors: language server in [crates/windjammer-lsp](crates/windjammer-lsp), VS Code extension in [vscode-extension/](vscode-extension/).
 
 ## The `wj` command

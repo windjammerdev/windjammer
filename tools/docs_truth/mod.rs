@@ -23,12 +23,14 @@ pub mod freshness;
 pub mod gen_cli;
 pub mod gen_deps;
 pub mod gen_errors;
+pub mod gen_grammar;
 pub mod gen_interp;
 pub mod gen_lang;
 pub mod gen_llms;
 pub mod gen_meta;
 pub mod gen_stdlib;
 pub mod gen_targets;
+pub mod i18n;
 pub mod genfiles;
 pub mod links;
 pub mod md;
@@ -96,5 +98,6 @@ pub fn run_all(ctx: &Ctx) -> Vec<Finding> {
     out.extend(proposal::check_all(ctx));
     out.extend(ebnf::check_all(ctx, &cfg));
     out.extend(spec_grammar::check_all(ctx, &cfg));
+    out.extend(i18n::check_all(ctx, &cfg));
     out
 }

@@ -212,6 +212,9 @@ impl Interpreter {
     ) -> Result<(), RuntimeError> {
         // definitions changed (REPL, lazily loaded modules): cached call resolutions may be stale
         self.call_cache.clear();
+        self.import_call_cache.clear();
+        self.const_path_cache.clear();
+        self.compiled.clear();
         for item in items {
             match item {
                 Item::Function { decl, .. } => {

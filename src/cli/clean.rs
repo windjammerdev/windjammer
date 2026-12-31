@@ -209,7 +209,7 @@ fn find_nested_targets_recursive(
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
 
-        if name_str == "target" && path.join("release").exists() || path.join("debug").exists() {
+        if name_str == "target" && (path.join("release").exists() || path.join("debug").exists()) {
             results.push(path);
         } else if name_str != "node_modules" && !name_str.starts_with('.') {
             find_nested_targets_recursive(&path, max_depth, current_depth + 1, results);
@@ -241,5 +241,24 @@ fn format_size(bytes: u64) -> String {
         format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
         format!("{} bytes", bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_holding_debug_is_not_a_target_unless_named_target() {
+        let root = tempfile::tempdir().unwrap();
+        let src_debug = root.path().join("src").join("debug");
+        std::fs::create_dir_all(&src_debug).unwrap();
+        std::fs::write(src_debug.join("notes.txt"), "keep me").unwrap();
+        let nested = root.path().join("lib").join("target");
+        std::fs::create_dir_all(nested.join("debug")).unwrap();
+
+        let found = find_nested_targets(root.path(), 3);
+
+        assert_eq!(found, vec![nested]);
     }
 }
