@@ -221,28 +221,6 @@ pub fn type_to_registry_base(ty: &crate::parser::ast::types::Type) -> Option<Str
     }
 }
 
-/// Returns true if the given `Type` is a stdlib container or wrapper.
-/// Used by mutation detection to decide whether known-mutating heuristics
-/// (like `push`, `insert`, `clear`) should apply even when a qualified
-/// registry lookup missed.
-pub fn is_stdlib_collection_or_wrapper(ty: &crate::parser::ast::types::Type) -> bool {
-    use crate::parser::ast::types::Type;
-    match ty {
-        Type::Reference(inner) | Type::MutableReference(inner) => {
-            is_stdlib_collection_or_wrapper(inner)
-        }
-        Type::Vec(_) | Type::Option(_) | Type::Result(_, _) | Type::String | Type::Array(_, _) => {
-            true
-        }
-        Type::Parameterized(name, _) | Type::Custom(name) => {
-            let base = name.split('<').next().unwrap_or(name);
-            let short = base.rsplit("::").next().unwrap_or(base);
-            is_stdlib_container(short)
-        }
-        _ => false,
-    }
-}
-
 /// Large collection types (high heap allocation cost, never Copy).
 pub fn is_large_collection(name: &str) -> bool {
     // Maps/sets (including IndexMap) — not Vec/medium collections.
@@ -767,15 +745,6 @@ mod tests {
             type_to_registry_base(&Type::Custom("Grid".into())),
             Some("Grid".into())
         );
-        assert!(is_stdlib_collection_or_wrapper(&Type::Vec(Box::new(
-            Type::Int
-        ))));
-        assert!(is_stdlib_collection_or_wrapper(&Type::Reference(Box::new(
-            Type::Vec(Box::new(Type::Int))
-        ))));
-        assert!(!is_stdlib_collection_or_wrapper(&Type::Custom(
-            "AppDeps".into()
-        )));
     }
 
     #[test]
