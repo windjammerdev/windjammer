@@ -11,6 +11,8 @@ use std::path::Path;
 
 pub struct JsonBuild<'a> {
     pub path: &'a Path,
+    /// What the build translates: a package directory's `src/` (`project::build_input_dir`).
+    pub input: &'a Path,
     pub output_dir: &'a Path,
     pub target_str: &'a str,
     pub run_cargo_check: bool,
@@ -41,7 +43,7 @@ pub fn run(b: JsonBuild<'_>) -> Result<()> {
         emit(Report::new("build", diags), files);
     }
     let built = crate::build_project_with_config(
-        b.path,
+        b.input,
         b.output_dir,
         crate::CompilationTarget::Rust,
         b.enable_lint,
