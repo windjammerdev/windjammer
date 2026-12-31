@@ -152,6 +152,16 @@ impl<'ast> CodeGenerator<'ast> {
         })
     }
 
+    /// Does the place `name` is generated for own its text, while `name` is a `const NAME: string`?
+    fn owned_text_of_const(&self, name: &str) -> bool {
+        (self.in_match_arm_needing_string || self.in_owned_value_context)
+            && super::string_utilities::is_string_const_identifier(
+                name,
+                None,
+                Some(&self.module_string_consts),
+            )
+    }
+
     pub(in crate::codegen::rust) fn generate_identifier(
         &mut self,
         name: &str,
@@ -168,6 +178,10 @@ impl<'ast> CodeGenerator<'ast> {
             .local_variable_scopes
             .iter()
             .any(|scope| scope.contains(name));
+
+        if !is_parameter && !is_local_variable && self.lazy_static_consts.contains(name) {
+            return format!("{name}.clone()");
+        }
 
         let is_implicit_self_field = self.in_impl_block
             && !is_parameter
@@ -196,10 +210,12 @@ impl<'ast> CodeGenerator<'ast> {
             || name.ends_with("::None")
             || crate::type_classification::is_enum_variant_constructor_path(name)
         {
-            return if name == "None" {
-                "None".to_string()
+            let spelled = self.spell_std_item(name);
+            // `std::mime::APPLICATION_JSON` is a path like a variant's, and a constant
+            return if self.owned_text_of_const(name) {
+                format!("{spelled}.to_string()")
             } else {
-                name.to_string()
+                spelled
             };
         }
 
@@ -228,10 +244,7 @@ impl<'ast> CodeGenerator<'ast> {
             return base_name;
         }
 
-        if (self.in_match_arm_needing_string || self.in_owned_value_context)
-            && self.module_string_consts.contains(name)
-            && !base_name.ends_with(".to_string()")
-        {
+        if self.owned_text_of_const(name) && !base_name.ends_with(".to_string()") {
             return format!("{}.to_string()", base_name);
         }
 
@@ -426,7 +439,9 @@ impl<'ast> CodeGenerator<'ast> {
             self.in_owned_value_context = true;
         }
         let prev_in_call_arg = std::mem::replace(&mut self.in_call_argument_generation, true);
-        let result = self.generate_value_operand(arg);
+        let mut result = self.generate_value_operand(arg);
+        // `Err(o.stderr.trim())`: the payload owns its text
+        self.own_text_view(arg, &mut result);
         self.in_call_argument_generation = prev_in_call_arg;
         self.in_owned_value_context = prev_owned_context;
         self.call_arg_expected_type = prev_expected;

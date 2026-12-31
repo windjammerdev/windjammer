@@ -19,8 +19,8 @@
 use super::front::Parsed;
 use super::locate::Locator;
 use super::semantic::{walk_items, Visitor};
-use crate::embedded_assets::{self, Asset};
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
+use crate::embedded_assets::is_std_source;
 use crate::ir::effect_facts::sinks;
 use crate::module_system::project::{dependency_crate_names, own_lib_name};
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
@@ -146,13 +146,6 @@ pub fn std_path_refused(segs: &[&str]) -> bool {
 /// implement.
 fn is_std_root(head: &str) -> bool {
     std_modules::INTERNAL_HEADS.contains(&head)
-}
-
-/// Whether `text` is one of std's own sources (`std/process.wj`): std implements what it declares with the Rust it lowers to,
-/// so its paths are not judged against its own surface. Compared with the sources baked into this compiler, wherever the
-/// file is: an installed `wj` has no checkout to look in.
-fn is_std_source(text: &str) -> bool {
-    embedded_assets::files(Asset::StdWj).iter().any(|(_, std)| *std == text.as_bytes())
 }
 
 /// The std module whose items `use std::<module>::..` imports, when this check can judge them: the module lowers to
@@ -625,7 +618,7 @@ impl Calls<'_, '_> {
         if self.gate {
             return;
         }
-        let Some(auto) = crate::stdlib_surface::removed_names::string_decode(method) else {
+        let Some(auto) = crate::migrations::removed_names::string_decode(method) else {
             return;
         };
         if self.shadowed.contains("String") {
@@ -633,7 +626,7 @@ impl Calls<'_, '_> {
         }
         let mut d = Diagnostic::error(
             "WJ0002",
-            format!("cannot find function `{method}` in `String`: `String::{method}` was removed"),
+            crate::migrations::removed_names::removed_decode_message(method),
         );
         if let Some(sp) = self
             .loc
@@ -660,10 +653,10 @@ impl Calls<'_, '_> {
                             label: None,
                             ..whole
                         },
-                        replacement: crate::stdlib_surface::removed_names::UTF8_DECODE.to_string(),
+                        replacement: crate::migrations::removed_names::utf8_decode(),
                     }];
                     if !self.import_edit_emitted && !text.contains("std::encoding") {
-                        let at = crate::stdlib_surface::removed_names::import_offset(text);
+                        let at = crate::migrations::removed_names::import_offset(text);
                         edits.push(Edit {
                             span: self.loc.ix.span(at, at),
                             replacement: "use std::encoding\n".to_string(),
@@ -705,7 +698,7 @@ impl Calls<'_, '_> {
             .filter(|(dist, _)| *dist <= (func.len() / 3).clamp(1, 3))
             .min();
         if module == "test" {
-            if let Some(new) = crate::stdlib_surface::removed_names::replacement(func) {
+            if let Some(new) = crate::migrations::removed_names::replacement(func) {
                 if let Some(sp) = self.loc.word(&loc, func).or_else(|| self.loc.first_use(func)) {
                     d = d.with_fix(Fix {
                         description: format!("rename to `{new}`"),

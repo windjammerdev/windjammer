@@ -406,7 +406,7 @@ output_has = ["unexpected value"]
 [[case]]
 name = "run --jit-inline-step inlines a pure helper called in an expression and prints what the walker prints"
 polarity = "positive"
-files = { "m.wj" = "fn get(v: Vec<float>, i: int) -> float {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<float> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as float)\n        k += 1\n    }\n    let mut s = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
+files = { "m.wj" = "fn get(v: Vec<f32>, i: int) -> f32 {\n    v[i as usize]\n}\n\nfn main() {\n    let mut v: Vec<f32> = []\n    let mut k = 0\n    while k < 100 {\n        v.push(k as f32)\n        k += 1\n    }\n    let mut s: f32 = 0.0\n    let mut c = 0\n    while c < 1000 {\n        s += get(v, c % 100)\n        c += 1\n    }\n    println(\"${s}\")\n}\n" }
 args = ["run", "--interpret", "--jit-inline-step", "--jit-debug", "{w}/m.wj"]
 stdout_has = ["49500"]
 stderr_has = ["inlines a pure helper call", "inlinepure 1", "checks a pure helper's vector argument once per loop run", "vbindhoist 1"]
@@ -544,8 +544,8 @@ stdout_has = ["still-here"]
 name = "repl warns when the compiled build would reject an input and still runs it"
 polarity = "positive"
 args = ["repl"]
-stdin = "let five = 5\nlet add5 = |x: int| x + five\nprintln(\"${add5(1)}\")\n"
-stdout_has = ["6"]
+stdin = "let five: i32 = 5\nlet pair = |x: int| [x, five]\nprintln(\"${pair(1).len()}\")\n"
+stdout_has = ["2"]
 stderr_has = ["warning: the compiled build would reject this"]
 
 [[case]]

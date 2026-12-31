@@ -65,7 +65,7 @@ impl<'ast> CodeGenerator<'ast> {
                 // TDD FIX: Recognize CamelCase identifiers as type names for static method calls.
                 // In `Builder::create("hello")`, `Builder` is a type name, not a variable.
                 // Without this, signature lookup fails and string literal coercion is wrong.
-                if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                if crate::type_classification::is_type_path(name) {
                     return Some(name.clone());
                 }
                 None

@@ -180,7 +180,7 @@ impl Packages {
     /// Refuse a call whose path starts at a module the calling package does not provide ([`Self::provides`]). The
     /// compiled build fails to link such a call, so the interpreter refuses the program before it runs, naming the
     /// package that makes the call, its dependency chain and the manifest that would declare the module.
-    pub(crate) fn check_calls(&self, resolved: &ResolvedProgram<'_>, project_crates: &[&str], std_module: &dyn Fn(&str) -> bool) -> Result<(), RuntimeError> {
+    pub(crate) fn check_calls(&self, resolved: &ResolvedProgram<'_>, project_crates: &[&str], std_module: &dyn Fn(&str) -> bool) -> Result<(), Box<RuntimeError>> {
         if self.list.is_empty() {
             return Ok(()); // no manifest: nothing declares anything
         }
@@ -221,7 +221,7 @@ impl Packages {
                     entry::dev_dependency_message(head, &p.manifest)
                 ));
                 e.span = span;
-                return Err(e);
+                return Err(Box::new(e));
             }
             let why = match missing_dir {
                 Some(n) => format!(
@@ -239,7 +239,7 @@ impl Packages {
                 self.chain(pkg)
             ));
             e.span = span;
-            return Err(e);
+            return Err(Box::new(e));
         }
         Ok(())
     }

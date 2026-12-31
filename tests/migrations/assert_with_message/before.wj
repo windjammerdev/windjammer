@@ -1,0 +1,9 @@
+use std::test
+
+fn main() {
+    let n = 3
+    assert_with_message(n > 0, "n is positive")
+    // assert_with_message(&x) in a comment stays
+    let label = "assert_with_message("
+    println("${label} passed")
+}

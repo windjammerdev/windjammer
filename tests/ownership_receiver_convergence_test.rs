@@ -442,3 +442,50 @@ fn moving_an_uncloneable_field_out_consumes_self_but_a_cloneable_one_borrows() {
     assert!(rs.contains("fn with_seen(self"), "a moved channel end needs an owned receiver:\n{rs}");
     assert!(rs.contains("fn snapshot(&self"), "a cloneable field is cloned at the read under &self:\n{rs}");
 }
+
+/// A method that passes a non-Copy field to a constructor and writes another field keeps `&mut self` (SELF-MUT) and
+/// clones the field, so a caller can call it twice through a field it holds behind `&mut self`.
+#[test]
+fn constructor_argument_from_a_written_self_keeps_mut_self() {
+    let rs = single_file(
+        r#"pub struct Scene {
+    pub label: string,
+}
+
+pub struct Vox {
+    pub scene: Scene,
+}
+
+impl Vox {
+    pub fn new(scene: Scene) -> Vox {
+        Vox { scene: scene }
+    }
+}
+
+pub struct Demo {
+    pub scene: Scene,
+    pub grid: i32,
+}
+
+impl Demo {
+    pub fn initialize(self) {
+        let v = Vox::new(self.scene)
+        self.grid = 1
+    }
+}
+
+pub struct App {
+    pub demo: Demo,
+}
+
+impl App {
+    pub fn restart(self) {
+        self.demo.initialize()
+        self.demo.initialize()
+    }
+}
+"#,
+    );
+    assert!(rs.contains("pub fn initialize(&mut self)"), "expected `&mut self`:\n{rs}");
+    assert!(rs.contains("Vox::new(self.scene.clone())"), "the field read under &mut self is cloned:\n{rs}");
+}

@@ -502,19 +502,20 @@ impl<'ast> Analyzer<'ast> {
         registry: &'a SignatureRegistry,
         func_name: &str,
     ) -> Option<&'a FunctionSignature> {
+        let Some((_, leaf)) = func_name.rsplit_once("::") else {
+            return registry.function_of_bare_call(func_name, None);
+        };
         registry.lookup_method(func_name).or_else(|| {
-            func_name
-                .rsplit("::")
-                .next()
-                .filter(|simple| *simple != func_name)
-                .and_then(|simple| registry.get_signature(simple))
+            registry
+                .get_signature(leaf)
+                .filter(|sig| !sig.has_self_receiver)
         })
     }
 
     /// `module::func` or `Type::func` style call target for registry lookup.
-    fn call_expr_qualified_name(function: &Expression) -> Option<String> {
+    fn call_expr_qualified_name(&self, function: &Expression) -> Option<String> {
         match function {
-            Expression::Identifier { name, .. } => Some(name.clone()),
+            Expression::Identifier { name, .. } => Some(self.link_name(function, name).to_string()),
             Expression::FieldAccess { object, field, .. } => {
                 if let Expression::Identifier { name: obj, .. } = &**object {
                     Some(format!("{}::{}", obj, field))
@@ -524,24 +525,6 @@ impl<'ast> Analyzer<'ast> {
             }
             _ => None,
         }
-    }
-
-    fn is_lowercase_module_identifier(expr: &Expression) -> bool {
-        matches!(
-            expr,
-            Expression::Identifier { name, .. }
-                if name.chars().next().is_some_and(|c| c.is_lowercase())
-        )
-    }
-
-    /// `station_builder.set_if` / `module::func` style callees from a MethodCall receiver.
-    fn method_call_module_qualified_name(object: &Expression, method: &str) -> Option<String> {
-        if Self::is_lowercase_module_identifier(object) {
-            if let Expression::Identifier { name, .. } = object {
-                return Some(format!("{name}::{method}"));
-            }
-        }
-        Self::call_expr_qualified_name(object).map(|prefix| format!("{prefix}::{method}"))
     }
 
     fn arg_passed_to_mut_borrowed_callee(
@@ -578,7 +561,8 @@ impl<'ast> Analyzer<'ast> {
             if !Self::is_place_of(name, arg) {
                 continue;
             }
-            let func_name = Self::call_expr_qualified_name(function)
+            let func_name = self
+                .call_expr_qualified_name(function)
                 .or_else(|| self.extract_function_name(function));
             let Some(func_name) = func_name else {
                 continue;
@@ -673,8 +657,11 @@ impl<'ast> Analyzer<'ast> {
         object: &Expression,
         checked_param: &str,
         checked_param_type: Option<&Type>,
+        registry: &SignatureRegistry,
     ) -> Option<String> {
-        self.receiver_type_base_for_param_method_call(checked_param, object, checked_param_type)
+        self.declared_receiver_type(object, registry).or_else(|| {
+            self.receiver_type_base_for_param_method_call(checked_param, object, checked_param_type)
+        })
     }
 
     pub(crate) fn has_mutable_method_call(
@@ -719,21 +706,11 @@ impl<'ast> Analyzer<'ast> {
                 }
 
                 // Module-qualified free calls parse as MethodCall (`station_builder.set_if`).
-                if let Some(func_name) = Self::method_call_module_qualified_name(object, method) {
-                    for (i, (_, arg)) in arguments.iter().enumerate() {
-                        if Self::is_place_of(name, arg)
-                            && self.arg_passed_to_mut_borrowed_callee(
-                                name,
-                                &func_name,
-                                object,
-                                i,
-                                registry,
-                                param_type_hint,
-                            )
-                        {
-                            return true;
-                        }
-                    }
+                if let Some(sig) = self.module_dot_callee(object, method, registry) {
+                    return arguments.iter().enumerate().any(|(i, (_, arg))| {
+                        Self::is_place_of(name, arg)
+                            && sig.param_ownership_for_arg(i) == Some(&OwnershipMode::MutBorrowed)
+                    });
                 }
 
                 // HashMap/HashSet key args are Borrowed (`&Q`), never MutBorrowed.
@@ -744,8 +721,12 @@ impl<'ast> Analyzer<'ast> {
                         // Receiver type for the *object*, not the checked arg name.
                         // `receiver_type_base_for_param_method_call(arg, …)` is wrong here:
                         // `loader.load(path)` checks `path` but the receiver is `loader`.
-                        let receiver_type =
-                            self.method_call_object_type_base(object, name, param_type_hint);
+                        let receiver_type = self.method_call_object_type_base(
+                            object,
+                            name,
+                            param_type_hint,
+                            registry,
+                        );
                         // `out.push(item)` stores owned `item` into the receiver — not
                         // `&mut item` (Vec::push self slot is MutBorrowed, arg is Owned).
                         if Self::method_call_argument_stores_owned_payload(

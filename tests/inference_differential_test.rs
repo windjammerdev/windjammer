@@ -9,7 +9,7 @@
 //!
 //! Programs come from a seeded generator (`WJ_INFER_SEEDS`, `WJ_INFER_SEED0`) and failures are
 //! shrunk (drop calls, then functions) before being reported. Minimal repros of open divergences
-//! live in `tests/inference_corpus/` and are listed in `.config/known-test-failures.txt`.
+//! live in `tests/inference_corpus/` and are listed in `.config/known-test-failures.d`.
 //! Programs that pin a liveness rule case by case (a move where it is the last use, a copy where it is not) live in
 //! `tests/liveness_corpus/`: they hold copies on purpose, so they stay out of the convergence corpus and its meters.
 
@@ -525,7 +525,7 @@ fn generated_programs_satisfy_inference_oracles() {
 // ---------------------------------------------------------------------------------------------
 // Corpus of minimal repros for open divergences (see docs/spec/inference-divergences.md).
 // Each is expected to pass once its divergence is fixed; until then it is listed in
-// .config/known-test-failures.txt.
+// .config/known-test-failures.d.
 // ---------------------------------------------------------------------------------------------
 
 fn corpus_check(name: &str) {

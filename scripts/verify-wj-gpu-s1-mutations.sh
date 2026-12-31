@@ -57,7 +57,7 @@ mutate() {
   perl -0pi -e 'BEGIN { $a = shift; $b = shift } s/\Q$a\E/$b/' "$from" "$to" "$file"
   if cmp -s "$file" "$T/orig"; then echo "FAIL: mutation '$name' did not apply (the source text moved)"; fail=1; return; fi
   # shellcheck disable=SC2086
-  cargo test --release $args >"$T/m-$name.log" 2>&1
+  cargo test --release $args >"$T/m-$name.log" 2>&1   # zero-test-ok: a killed mutant fails its run; the per-EXPECT checks below prove the named tests ran
   caught=1
   grep -q "test result: FAILED" "$T/m-$name.log" || caught=0
   grep -q "panicked at" "$T/m-$name.log" || caught=0   # red by a failed assertion, not by a build error

@@ -87,6 +87,11 @@ pub fn is_already_owned_string(expr: &str) -> bool {
     crate::codegen::rust::string_utilities::already_owned_string_expr(expr)
 }
 
+/// The characters rustc refuses to see written out in a literal, because they make the source read in another order.
+fn turns_text_direction(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Escape special characters in strings for Rust string literals
 fn escape_string(s: &str) -> String {
     s.chars()
@@ -97,6 +102,7 @@ fn escape_string(s: &str) -> String {
             '\r' => vec!['\\', 'r'],
             '\t' => vec!['\\', 't'],
             '\0' => vec!['\\', '0'],
+            c if turns_text_direction(c) => c.escape_unicode().collect(),
             c => vec![c],
         })
         .collect()
@@ -111,6 +117,7 @@ fn escape_char(c: char) -> String {
         '\r' => "\\r".to_string(),
         '\t' => "\\t".to_string(),
         '\0' => "\\0".to_string(),
+        c if turns_text_direction(c) => c.escape_unicode().to_string(),
         c => c.to_string(),
     }
 }
