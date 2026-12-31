@@ -139,7 +139,7 @@ fn resolve_alias<'r>(
         .or_else(|| registry::unique_nested_key(aliases, written).map(|(k, v)| (k.as_str(), v)))
 }
 
-fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
+pub(super) fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
     let sub = |x: &Type| substitute_params(x, params, args);
     match t {
         Type::Custom(n) | Type::Generic(n) => params

@@ -40,6 +40,7 @@ mod self_field_mutation;
 mod self_mutating_calls;
 mod field_cloneability;
 mod implicit_self;
+mod library_types;
 mod self_return_and_consumption;
 mod signature_registry;
 mod trait_key_set;
@@ -54,6 +55,7 @@ pub mod type_collector;
 mod usage_tracking;
 pub(crate) mod written_params;
 
+pub use library_types::LibraryTypes;
 pub use signature_registry::{install_layer_store, shared_entry, FunctionSignature, LayerStore, SignatureRegistry};
 
 mod callee_links;
@@ -121,6 +123,8 @@ pub struct AnalyzedFunction<'ast> {
     pub module_const_types: Arc<HashMap<String, Type>>,
     /// The file's `type` aliases: name -> (generic parameters, target) (`type Pair<T> = (T, T)`).
     pub type_aliases: TypeAliases,
+    /// The type parameters of each generic struct and enum the file knows (`struct Pair<A, B>`: `Pair` -> `A`, `B`).
+    pub generic_types: GenericTypes,
     /// The file's `use` imports: bare name -> the path it names (`parser::use_imports`, C3 identity).
     pub imported_paths: Arc<HashMap<String, String>>,
     /// The `type` aliases the file's `use` items bind (glob imports included): bare name -> `type_aliases` key.
@@ -135,6 +139,9 @@ pub struct AnalyzedFunction<'ast> {
 
 /// `type` aliases by name: (the alias's generic parameters, its target type).
 pub type TypeAliases = Arc<HashMap<String, (Vec<String>, Type)>>;
+
+/// The type parameters of each generic struct and enum, by its name.
+pub type GenericTypes = Arc<HashMap<String, Vec<String>>>;
 
 impl<'ast> AnalyzedFunction<'ast> {
     /// True when this is the analysis of `decl` itself, not of a same-name definition elsewhere
@@ -400,6 +407,7 @@ pub struct Analyzer<'ast> {
     module_const_types: Arc<HashMap<String, Type>>,
     /// The program's `type` aliases.
     type_aliases: TypeAliases,
+    generic_types: GenericTypes,
     /// The analyzed file's `use` imports (bare name -> path).
     imported_paths: Arc<HashMap<String, String>>,
     /// The `type` aliases the analyzed file's `use` items bind: bare name -> `type_aliases` key.
@@ -457,6 +465,7 @@ impl<'ast> Analyzer<'ast> {
             global_struct_field_types: Arc::new(HashMap::new()),
             module_const_types: Arc::new(HashMap::new()),
             type_aliases: Arc::new(HashMap::new()),
+            generic_types: Arc::default(),
             imported_paths: Arc::new(HashMap::new()),
             alias_imports: Arc::new(HashMap::new()),
             glob_paths: Arc::default(),
