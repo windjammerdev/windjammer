@@ -130,6 +130,10 @@ impl<'ast> Analyzer<'ast> {
         self.check_forbidden_rust_patterns(program)?;
 
         self.imported_paths = std::sync::Arc::new(crate::parser::use_imports::imported_paths(&program.items));
+        self.glob_paths = std::sync::Arc::new(crate::parser::use_imports::glob_imported_paths(&program.items));
+        self.file_scope =
+            std::sync::Arc::new(crate::parser::use_imports::FileScope::of(&program.items));
+        self.enter_file(program);
         // PHASE 0: Collect all enum, struct, and trait definitions
         // This must happen before any function analysis
         for item in &program.items {
@@ -192,30 +196,10 @@ impl<'ast> Analyzer<'ast> {
         let mut explicit_non_copy: HashSet<String> = HashSet::new();
         for item in &program.items {
             if let Item::Struct { decl, .. } = item {
-                let has_copy_derive = decl.decorators.iter().any(|decorator| {
-                    decorator.is(DecoratorKind::Derive)
-                        && decorator.arguments.iter().any(|(_, arg)| {
-                            if let crate::parser::ast::Expression::Identifier { name, .. } = arg {
-                                name == "Copy"
-                            } else {
-                                false
-                            }
-                        })
-                });
-                let has_drop_derive = decl.decorators.iter().any(|decorator| {
-                    decorator.is(DecoratorKind::Derive)
-                        && decorator.arguments.iter().any(|(_, arg)| {
-                            if let crate::parser::ast::Expression::Identifier { name, .. } = arg {
-                                name == "Drop"
-                            } else {
-                                false
-                            }
-                        })
-                });
-                if has_copy_derive {
+                if DerivableTrait::Copy.derived_by(&decl.decorators) {
                     Arc::make_mut(&mut self.copy_structs).insert(decl.name.clone());
                     Arc::make_mut(&mut self.explicit_copy_structs).insert(decl.name.clone());
-                } else if has_drop_derive {
+                } else if DerivableTrait::Drop.derived_by(&decl.decorators) {
                     // Drop and Copy are mutually exclusive — explicit Drop suppresses auto-Copy.
                     explicit_non_copy.insert(decl.name.clone());
                 }
@@ -548,7 +532,7 @@ impl<'ast> Analyzer<'ast> {
                             }
                         } else {
                             // Direct impl methods always take priority in the registry.
-                            registry.add_function(qualified_name.clone(), signature.clone());
+                            registry.add_inherent_method(impl_block, func, signature.clone());
                         }
                         // Generic type base name registration
                         if let Some(base_name) = impl_block.type_name.split('<').next() {
@@ -691,7 +675,10 @@ impl<'ast> Analyzer<'ast> {
         registry: &mut SignatureRegistry,
         analyzed: &mut Vec<AnalyzedFunction<'ast>>,
     ) -> Result<(), String> {
-        for (module_path, item) in crate::analyzer::nested_mod_items::flatten_with_paths(mod_name, items) {
+        for (module_path, item) in
+            crate::analyzer::nested_mod_items::flatten_with_paths(mod_name, items)
+        {
+            self.trait_names_module.clone_from(&module_path);
             match item {
                 Item::Function { decl: func, .. } => {
                     let mut analyzed_func = self.analyze_function(func, registry)?;
@@ -845,7 +832,7 @@ impl<'ast> Analyzer<'ast> {
                                 format!("{}::{qualified_name}", module_path.join("::")),
                                 signature.clone(),
                             );
-                            registry.add_function(qualified_name, signature.clone());
+                            registry.add_inherent_method(impl_block, func, signature.clone());
                         }
                         if is_trait_impl && registry.get_signature(&func.name).is_none()
                         {
@@ -859,6 +846,7 @@ impl<'ast> Analyzer<'ast> {
                 _ => {}
             }
         }
+        self.trait_names_module.clear();
         Ok(())
     }
 }

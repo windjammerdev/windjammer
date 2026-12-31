@@ -377,6 +377,8 @@ pub struct RawMethod {
     pub is_static: bool,
     /// The declared result is `usize` itself (an index slot, ADR-0028).
     pub returns_usize: bool,
+    /// The declared result is a sequence of `&mut` elements (`Iterator<&mut T>`).
+    pub yields_places: bool,
     pub decorators: Vec<RawDecorator>,
 }
 
@@ -416,6 +418,9 @@ pub struct Row {
     pub changes_receiver: bool,
     /// The declared result is `usize`: a call typed as a narrower integer converts it (the length narrowing, ADR-0028).
     pub returns_usize: bool,
+    /// The declared result is a sequence of `&mut` elements (`Iterator<&mut T>`): a loop over the call writes the receiver's own
+    /// elements.
+    pub yields_places: bool,
     /// `@result_from_context(kind = "..")`: the call's type is the expected type when it has this shape.
     pub from_context: Option<ContextKind>,
     pub rules: BTreeMap<Target, Vec<Rule>>,
@@ -587,6 +592,18 @@ impl LoweringTable {
         own.chain(std::iter::once(CoreType::Any)).find_map(|t| Some((t, self.row(t, name)?)))
     }
 
+    /// The method that gives a value's text on `target`: the row of `Any` declared with the display hook.
+    pub fn display_row(&self, target: Target) -> Option<&Row> {
+        self.built(CoreType::Any.trait_name())?
+            .rows
+            .values()
+            .find(|r| {
+                r.rules(target)
+                    .iter()
+                    .any(|rule| matches!(rule, Rule::Hook(Hook::Display)))
+            })
+    }
+
     /// Every row, in (type, name) order.
     pub fn rows(&self) -> impl Iterator<Item = (CoreType, &Row)> {
         CoreType::ALL.into_iter().filter_map(|t| Some((t, self.built(t.trait_name())?))).flat_map(|(t, b)| b.rows.values().map(move |r| (t, r)))
@@ -654,7 +671,18 @@ fn row_of(trait_name: &str, m: &RawMethod) -> Result<Row, String> {
             internal = Some(d.arg("reason").ok_or_else(|| at("`@internal` needs `reason = \"...\"`"))?.to_string());
         }
     }
-    Ok(Row { name: m.name.clone(), params: m.params.clone(), returns_receiver: m.returns_receiver, changes_receiver: m.changes_receiver, returns_usize: m.returns_usize, from_context, rules, example, internal })
+    Ok(Row {
+        name: m.name.clone(),
+        params: m.params.clone(),
+        returns_receiver: m.returns_receiver,
+        changes_receiver: m.changes_receiver,
+        returns_usize: m.returns_usize,
+        yields_places: m.yields_places,
+        from_context,
+        rules,
+        example,
+        internal,
+    })
 }
 
 fn rule_of(d: &RawDecorator) -> Result<Rule, String> {
@@ -705,7 +733,16 @@ mod tests {
     }
 
     fn method(name: &str, decorators: Vec<RawDecorator>) -> RawMethod {
-        RawMethod { name: name.into(), params: vec![], returns_receiver: true, changes_receiver: false, is_static: false, returns_usize: false, decorators }
+        RawMethod {
+            name: name.into(),
+            params: vec![],
+            returns_receiver: true,
+            changes_receiver: false,
+            is_static: false,
+            returns_usize: false,
+            yields_places: false,
+            decorators,
+        }
     }
 
     #[test]

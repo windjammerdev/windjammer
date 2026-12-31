@@ -12,9 +12,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use windjammer::interpreter::Interpreter;
 
+/// A path spelled for a Windjammer string literal: `\` starts an escape there (`C:\Users` would lose its separators
+/// and `fs::set_current_dir` would fail), and Windows accepts `/` everywhere.
+fn wj_path_literal(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
 fn run_program(dir: &Path, src: &str) -> String {
     let file = dir.join("prog.wj");
-    std::fs::write(&file, src.replace("{DIR}", &dir.to_string_lossy())).unwrap();
+    std::fs::write(&file, src.replace("{DIR}", &wj_path_literal(dir))).unwrap();
     let mut it = Interpreter::new_capturing();
     it.load_program_at(&file).expect("loads");
     it.call_main().expect("runs");
@@ -40,7 +46,7 @@ fn cwd_held_during(home: &Path, f: impl FnOnce()) -> bool {
     !moved.load(Ordering::Relaxed)
 }
 
-const CHDIR_PROGRAM: &str = "use std::fs\n\nfn main() {\n    let r = fs::set_current_dir(\"{DIR}\")\n    match r {\n        Ok(_) => println(\"changed\"),\n        Err(e) => println(\"chdir failed: ${e}\"),\n    }\n    let _ = fs::write(\"made.txt\", \"hi\")\n    match fs::current_dir() {\n        Ok(d) => println(\"cwd=${d}\"),\n        Err(e) => println(\"err ${e}\"),\n    }\n}\n";
+const CHDIR_PROGRAM: &str = "use std::fs\n\nfn main() {\n    let r = fs::set_current_dir(\"{DIR}\")\n    match r {\n        Ok(_) => {\n            println(\"changed\")\n            let _ = fs::write(\"made.txt\", \"hi\")\n        },\n        Err(e) => println(\"chdir failed: ${e}\"),\n    }\n    match fs::current_dir() {\n        Ok(d) => println(\"cwd=${d}\"),\n        Err(e) => println(\"err ${e}\"),\n    }\n}\n";
 
 fn home() -> PathBuf {
     std::env::current_dir().expect("the test starts in a directory that exists")
@@ -51,6 +57,7 @@ fn a_program_that_changes_directory_leaves_the_process_directory_alone() {
     let d = Scratch::new("vcwd");
     let _cwd = windjammer::test_utils::hold_cwd();
     let home = home();
+    assert!(!home.join("made.txt").exists(), "a stale made.txt sits in the process directory");
     let mut out = String::new();
     let held = cwd_held_during(&home, || out = run_program(d.path(), CHDIR_PROGRAM));
     assert!(held, "the process working directory moved while an interpreted program ran");
@@ -136,4 +143,31 @@ fn a_relative_run_in_dir_follows_the_programs_directory() {
     let printed = out.lines().find_map(|l| l.strip_prefix("child=")).unwrap_or_else(|| panic!("{out}"));
     assert_eq!(std::fs::canonicalize(printed.trim()).unwrap(), std::fs::canonicalize(d.join("sub")).unwrap(), "{out}");
     assert_eq!(std::env::current_dir().unwrap(), home);
+}
+
+/// `process::run_with_args` (and `process::run`) start the child in the program's directory after
+/// `fs::set_current_dir`, like `run_in_dir` and `run_with_output`. The process directory holds no `marker.txt`, so a
+/// child that started there cannot see it: this fails on every OS if the builtin ignores the program's directory.
+#[test]
+fn run_with_args_starts_in_the_programs_directory() {
+    let d = Scratch::new("vcwd-run-args");
+    let _cwd = windjammer::test_utils::hold_cwd();
+    std::fs::write(d.join("marker.txt"), "x").unwrap();
+    assert!(!home().join("marker.txt").exists(), "the process directory must not hold the marker");
+    #[cfg(windows)]
+    let (prog, args) = ("cmd", "[\"/c\", \"dir\", \"/b\"]");
+    #[cfg(not(windows))]
+    let (prog, args) = ("ls", "[]");
+    let src = format!(
+        "use std::fs\nuse std::process\n\nfn main() {{\n    let _ = fs::set_current_dir(\"{{DIR}}\")\n    match process::run_with_args(\"{prog}\", {args}) {{\n        Ok(o) => println(\"listing=${{o}}\"),\n        Err(e) => println(\"err ${{e}}\"),\n    }}\n}}\n"
+    );
+    let out = run_program(d.path(), &src);
+    assert!(out.contains("marker.txt"), "the child did not start in the program's directory: {out}");
+}
+
+/// The path handed to a program's `{DIR}` literal has no backslash (an escape in a Windjammer string), so a Windows
+/// temp path survives the round trip and the program's `fs::set_current_dir` succeeds.
+#[test]
+fn a_windows_style_path_is_spelled_without_backslashes_for_a_program() {
+    assert_eq!(wj_path_literal(Path::new(r"C:\Users\x\Temp\wj-a")), "C:/Users/x/Temp/wj-a");
 }

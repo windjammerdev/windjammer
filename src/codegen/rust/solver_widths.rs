@@ -260,24 +260,33 @@ impl<'ast> CodeGenerator<'ast> {
     /// `usize`. Returns whether a cast was printed.
     pub(in crate::codegen::rust) fn cast_len_to_compared_width(
         &self,
+        (op, parent_is_cmp): (&crate::parser::BinaryOp, bool),
         (left, left_str, left_is_usize): (&Expression<'ast>, &mut String, bool),
         (right, right_str, right_is_usize): (&Expression<'ast>, &mut String, bool),
     ) -> bool {
+        // `as` binds tighter than every binary operator: a compound operand is parenthesized before its cast.
+        let source = |operand: &Expression<'ast>, text: &str, is_right: bool| {
+            if super::operators::cast_source_needs_parens(op, operand, is_right, parent_is_cmp) {
+                format!("({text})")
+            } else {
+                text.to_string()
+            }
+        };
         let narrow_unsigned = |expr: &Expression<'ast>| {
             self.infer_expression_type(expr)
                 .is_some_and(|t| matches!(t, Type::Uint) || matches!(t, Type::Custom(n) if n == "u32" || n == "u64"))
         };
         let width = |e: &Expression<'ast>| self.expression_narrow_signed_width_for_len_compare(e).or_else(|| self.expression_unsigned_width_for_len_cast(e));
         if narrow_unsigned(left) && right_is_usize {
-            *left_str = format!("{left_str} as usize");
+            *left_str = format!("{} as usize", source(left, left_str, false));
         } else if narrow_unsigned(right) && left_is_usize {
-            *right_str = format!("{right_str} as usize");
+            *right_str = format!("{} as usize", source(right, right_str, true));
         } else if right_is_usize && !left_is_usize {
             let Some(width) = width(left) else { return false };
-            *right_str = format!("({right_str} as {width})");
+            *right_str = format!("({} as {width})", source(right, right_str, true));
         } else if left_is_usize && !right_is_usize {
             let Some(width) = width(right) else { return false };
-            *left_str = format!("({left_str} as {width})");
+            *left_str = format!("({} as {width})", source(left, left_str, false));
         } else {
             return false;
         }
@@ -470,6 +479,23 @@ impl<'ast> CodeGenerator<'ast> {
         self.core_surface().numeric_method_returns_receiver(false, method)
     }
 
+    /// An operand printed at 32 bits beside `peer`. An `int` constant is one only beside a literal that was
+    /// printed as 32-bit (`N / 2` where the result goes to an `i32`): its declaration says 64 bits.
+    pub(in crate::codegen::rust) fn i32_coord_operand_beside(
+        &self,
+        expr: &Expression<'ast>,
+        peer: &Expression<'ast>,
+    ) -> bool {
+        self.wj_int_coord_builder_operand(expr) || self.int_const_beside_i32_literal(expr, peer)
+    }
+
+    pub(in crate::codegen::rust) fn int_const_beside_i32_literal(&self, expr: &Expression<'ast>, peer: &Expression<'ast>) -> bool {
+        matches!(peer, Expression::Literal { value: Literal::Int(_), .. })
+            && self.contains_printed(peer, BaseType::I32)
+            && matches!(expr, Expression::Identifier { name, .. }
+                if self.identifier_is_wj_int_module_const(name))
+    }
+
     /// Some numeric literal inside the expression was printed with a suffix of `width`.
     pub(in crate::codegen::rust) fn contains_printed(&self, expr: &Expression<'ast>, width: BaseType) -> bool {
         if let Some(fact) = self.printed_fact(expr) {
@@ -540,6 +566,9 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// Coerces a printed struct-literal field value into its declared numeric field type.
     pub(in crate::codegen::rust) fn coerce_struct_field_value(&self, expr: &Expression<'ast>, expr_str: &mut String, field_type: &Type) {
+        if crate::codegen::rust::types::is_windjammer_text_type(field_type) {
+            self.own_text_view(expr, expr_str);
+        }
         let arg_ty = self.infer_expression_type(expr);
         let facts = &mut self.arg_facts(expr);
         crate::codegen::rust::type_casting::coerce_struct_field_numeric(expr, expr_str, facts, field_type, arg_ty.as_ref());

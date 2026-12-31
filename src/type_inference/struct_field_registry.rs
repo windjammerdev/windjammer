@@ -93,12 +93,50 @@ fn merge_variant_payloads_from_items(
     }
 }
 
+/// The payload of the variant `name`, where one enum of the program has a tuple variant of that name and nothing else in a
+/// module is called so.
+pub fn only_variant_named<'f>(fields: &'f HashMap<String, HashMap<String, Type>>, name: &str) -> Option<&'f HashMap<String, Type>> {
+    let suffix = format!("::{name}");
+    let owners: std::collections::BTreeMap<&str, _> =
+        fields.iter().filter_map(|(key, payload)| Some((key.strip_suffix(&suffix)?, payload))).collect();
+    let leaf = |path: &'f str| path.rsplit("::").next().unwrap_or(path);
+    let (first, payload) = owners.first_key_value()?;
+    let is_enum = leaf(first).starts_with(|c: char| c.is_ascii_uppercase());
+    (is_enum && owners.iter().all(|(path, p)| leaf(path) == leaf(first) && p == payload)).then_some(*payload)
+}
+
 /// Build registry key: `a::b::StructName` from file/nested-mod prefix and struct name.
 pub fn qualify_struct_key(module_prefix: &[String], struct_name: &str) -> String {
     if module_prefix.is_empty() {
         struct_name.to_string()
     } else {
         format!("{}::{}", module_prefix.join("::"), struct_name)
+    }
+}
+
+/// The modules a `use` path's module prefix may name from `current_module`. `crate::`, `super::` and `self::`
+/// name one; a bare prefix is tried relative to the current module first (`pub use system::Foo` inside
+/// `dialogue/mod.wj` is `dialogue::system::Foo`), then from the crate root.
+pub(crate) fn use_prefix_module_candidates(
+    module_prefix: &[String],
+    current_module: &[String],
+) -> Vec<Vec<String>> {
+    match module_prefix.first().map(|s| s.as_str()) {
+        None | Some("crate") | Some("super") | Some("self") => {
+            vec![resolve_module_prefix_from_use_path(
+                module_prefix,
+                current_module,
+            )]
+        }
+        Some(_) => {
+            let rel = append_module_prefix_relative_to_current(current_module, module_prefix);
+            let abs = module_prefix.to_vec();
+            if rel == abs {
+                vec![rel]
+            } else {
+                vec![rel, abs]
+            }
+        }
     }
 }
 
@@ -131,25 +169,7 @@ pub fn resolve_use_path_to_qualified_key(
         }
     };
 
-    // `pub use system::Foo` inside `dialogue/mod.wj` is resolved relative to `dialogue`, not
-    // as crate-root `system::Foo`. Try current-module-relative first, then crate-root segments.
-    let resolved_candidates: Vec<Vec<String>> = match module_prefix.first().map(|s| s.as_str()) {
-        None | Some("crate") | Some("super") | Some("self") => {
-            vec![resolve_module_prefix_from_use_path(
-                module_prefix,
-                current_module,
-            )]
-        }
-        Some(_) => {
-            let rel = append_module_prefix_relative_to_current(current_module, module_prefix);
-            let abs = module_prefix.to_vec();
-            if rel == abs {
-                vec![rel]
-            } else {
-                vec![rel, abs]
-            }
-        }
-    };
+    let resolved_candidates = use_prefix_module_candidates(module_prefix, current_module);
 
     for resolved_module in &resolved_candidates {
         if debug_struct_import_trace() {

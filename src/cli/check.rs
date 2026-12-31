@@ -18,6 +18,10 @@ pub fn execute(path: Option<&Path>, json: bool, watch: bool, fix: bool, format: 
             }
         }
     }
+    if let Some(dir) = crate::module_system::project::find_manifest_dir(root) {
+        // WJ0221: the same Cargo-vs-wj.toml edge check `wj build` and the interpreter run
+        crate::package::cargo_edges::check(&dir).map_err(|e| anyhow::anyhow!(e))?;
+    }
     if path.is_none() && Path::new("Cargo.toml").exists() && !has_wj_files(root) {
         return cargo_check();
     }
@@ -230,7 +234,7 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
     let checked = checked?;
     // Rust-leakage lints (W####) do not stop the run; every other error does.
     // a lint code is `W` and four digits; `WJ0003` is a compile error and must stop the run
-    let is_lint = |code: &str| code.len() == 5 && code.starts_with('W') && code[1..].bytes().all(|b| b.is_ascii_digit());
+    let is_lint = is_lint_code;
     let lint_error = |d: &crate::diagnostics::Diagnostic| d.severity == crate::diagnostics::Severity::Error && is_lint(&d.code);
     let blocks = |d: &crate::diagnostics::Diagnostic| d.severity == crate::diagnostics::Severity::Error && !is_lint(&d.code);
     // uses after a move (WJ0007) are among them: `wj check` predicts them from the generated Rust (ADR-0030)
@@ -250,22 +254,42 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
         let (found, built) = super::widths_gate::predicted_widths_via(path, false);
         let mut stderr = String::new();
         // the lints `wj build` refuses: a warning here, the program still runs
-        let lints: Vec<&crate::diagnostics::Diagnostic> = if show_lints { checked.report.diagnostics.iter().filter(|d| lint_error(d)).collect() } else { Vec::new() };
-        for d in &lints {
-            let mut d = (*d).clone();
+        let refused_by_build = checked.report.diagnostics.iter().any(lint_error);
+        // and the declarations that replace a built-in name, which every engine reports
+        let shown = |d: &&crate::diagnostics::Diagnostic| {
+            lint_error(d) || d.code == check::REPLACED_BUILT_IN
+        };
+        for d in checked
+            .report
+            .diagnostics
+            .iter()
+            .filter(shown)
+            .filter(|_| show_lints)
+        {
+            let mut d = d.clone();
             d.severity = crate::diagnostics::Severity::Warning;
-            for sp in d.primary_span.iter_mut().chain(d.secondary_spans.iter_mut()) {
+            for sp in d
+                .primary_span
+                .iter_mut()
+                .chain(d.secondary_spans.iter_mut())
+            {
                 sp.file = short(&sp.file);
             }
             stderr.push_str(&render::render_as(&d, &source_of, format));
             stderr.push('\n');
         }
-        if !lints.is_empty() {
-            stderr.push_str(&crate::linter::rust_leakage::run_note(&short(&path.display().to_string())));
+        if show_lints && refused_by_build {
+            stderr.push_str(&crate::linter::rust_leakage::run_note(&short(
+                &path.display().to_string(),
+            )));
         }
         for mut d in found {
             d.severity = crate::diagnostics::Severity::Warning;
-            d.message = d.message.replacen("the compiled build would reject this", "this runs interpreted, but the compiled build would reject it", 1);
+            d.message = d.message.replacen(
+                "the compiled build would reject this",
+                "this runs interpreted, but the compiled build would reject it",
+                1,
+            );
             for sp in d.primary_span.iter_mut() {
                 sp.file = short(&sp.file);
             }
@@ -295,6 +319,40 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
         short(&path.display().to_string()),
         errors
     )
+}
+
+/// A Rust-leakage lint code: `W` and four digits (`WJ0003` is a compile error).
+fn is_lint_code(code: &str) -> bool {
+    code.len() == 5 && code.starts_with('W') && code[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The gate of an interpreted `wj test`: `wj check`'s whole checker over `program` (the program the runner loads: a
+/// package's crate root, its modules and the test files, with the manifest's dependencies and dev-dependencies), as
+/// [`require_clean`] runs it over a `wj run --interpret` entry. Every error but a Rust-leakage lint is printed and stops
+/// the run. `Program`s are built once per package, so no file is parsed per test.
+pub fn require_clean_program(program: &check::Program, format: render::Format) -> Result<()> {
+    share_registry_layer();
+    let checked = crate::quiet_panics::quietly(|| check::check_program(program))?;
+    let blocking: Vec<&crate::diagnostics::Diagnostic> = checked
+        .report
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == crate::diagnostics::Severity::Error && !is_lint_code(&d.code))
+        .collect();
+    if blocking.is_empty() {
+        return Ok(());
+    }
+    let source_of = |f: &str| {
+        checked
+            .sources
+            .get(f)
+            .cloned()
+            .or_else(|| std::fs::read_to_string(f).ok())
+    };
+    for d in &blocking {
+        crate::neprintln!("{}", render::render_as(d, &source_of, format));
+    }
+    anyhow::bail!("not running the tests: `wj check` reports {} error(s); the interpreter runs only programs the compiler accepts", blocking.len())
 }
 
 /// Programmatic entry used by tools (MCP `check_code`): the shared-schema report for `path`.
