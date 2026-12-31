@@ -11,9 +11,9 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 
 | Design gate | Status | What closes it |
 |---|---|---|
-| G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy` | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
-| G3 compute golden | OPEN. Real-adapter check in place: `conformance::on_real::compute_golden_434k` doubles 434,000 u32 over 6,782 workgroups and requires `read_buffer` bit-equal to the CPU result (green on the M5 Metal run of #96). The design asks for 434k structs (the strand points, vec4 f32); the case uses u32 scalars. Validation and no-panic checks run in `fake_g3_validation` | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
-| G4 render golden | OPEN. Real-adapter check in place: `conformance::real_only::draw_indexed_37x23_into_three_targets` draws one indexed triangle over 37x23 rgba32float + r32uint + depth32float and reads every texel back tight (green on the M5 Metal run of #96). Every pixel gets the same value, so it checks the targets and the row-padding strip but not exact IDs and depth at known pixels. The padding strip also runs in `fake_g4_readback_padding` | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
+| G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy`. Software is recognized by device type (cpu), then by vendor and device ids as the driver reports them (SwiftShader 0x1AE0/0xC0DE; WARP 0x1414/0x8C), then by name as a second layer. Mesa's vendor id 0x10005 is a Khronos-registered id, not a PCI id, and is not refused by ids: lavapipe reports 0x10005/0, and so does Honeykrisp, Apple Silicon hardware (`fake_g2_adapter_policy::honeykrisp_with_lavapipes_ids_is_admitted`); lavapipe is refused by its cpu type and its llvmpipe name. `real_only::a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type` pins the ids wgpu reports for lavapipe and that the refusal is by type | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
+| G3 compute golden | OPEN until a hardware run. The design's case is in place: `conformance::on_real::compute_golden_434k_strand_points` steps 434,000 `StrandPoint { pos: vec4<f32> }` structs over 6,782 workgroups in place and requires `read_buffer` bit-equal (compared as bit patterns) to a CPU reference. Each lane is one correctly rounded f32 operation with no product feeding a sum (nothing a driver may fuse into an FMA) and every input is normal, so the result is exact on any conforming adapter. Green on lavapipe; the u32 scalar case `compute_golden_434k` stays (green on the M5 Metal run of #96). Mutants `strand` (fake) and `dispatch-short` (real). Validation and no-panic checks run in `fake_g3_validation` | the strand-point case green on a hardware GPU (`WJ_REQUIRE_GPU=1`, command 6) |
+| G4 render golden | OPEN until a hardware run. The design's case is in place: `conformance::real_only::draw_indexed_37x23_ids_and_depth_at_named_texels` makes one `draw_indexed` of two triangles with distinct ids and depths (near id 22 at 0.25 first, far id 11 at 0.75 second) into 37x23 rgba32float + r32uint + depth32float and checks the exact id, depth bits and color at five named texels: far only, near only, near over far (only the depth test keeps it), and two left at the clear. Every named texel center is at least 2 texels from every edge. Green on lavapipe; mutant `depth-always` (real). `draw_indexed_37x23_into_three_targets` (one triangle, every texel equal; green on the M5 Metal run of #96) still checks every texel and the row-padding strip, which also runs in `fake_g4_readback_padding`. The fake does not rasterize, so the golden is real-only | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
 | G5 precise math | OPEN, not started | the Metal probe and patch |
 | G6 no leak | CLOSED here: `g6_boundary` scans the whole public surface and the `.wji`, with self-tests and mutants | n/a |
 | G11 equivalence | OPEN (`fake_g11_stand_in` is a stand-in: the fake computes its own golden) | each golden runs interpreted and compiled with equal outputs (ADR-0022) |
@@ -25,6 +25,9 @@ validation errors become `Err` strings, never panics. `tests/conformance.rs` run
 (`on_fake::*`) and against the real adapter (`on_real::*`, plus `real_only::*`). With `WJ_REQUIRE_GPU=1` a missing
 adapter FAILS those tests; without it they print SKIP. Real-adapter results are recorded in the PR that wired the path.
 Handle lifetime (`lifetime.rs`, plus the unit tests in `src/device.rs`) tests real `Device` code and is not fake-specific.
+`Device::render` checks a pass against its pipeline before any backend sees it: the color target count and formats,
+a depth target exactly when the pipeline has one (in its format, created as a render target), and one size for every
+attachment. The fake and wgpu therefore refuse the same passes with the same `Err` (`conformance::*::a_pass_must_match_its_pipeline`).
 
 ## Commands
 1. `cargo test -p wj_gpu --no-default-features --locked` : fake-level tests plus G6 and lifetime. Test binaries: lib (unit),
@@ -59,7 +62,9 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | id | planted bug | test that goes red |
 |---|---|---|
 | g2 | `check_adapter` returns `Ok(())` first | `fake_g2_adapter_policy::software_drivers_are_refused_by_name` |
+| ids | the software id table is never consulted | `fake_g2_adapter_policy::software_is_refused_by_vendor_and_device_ids_alone` |
 | g3 | `parse_enum` returns the first entry instead of `Err` | `fake_g3_validation::unknown_texture_format_lists_accepted` |
+| strand | the fake's strand step computes lane w as `z - x` | `conformance::on_fake::compute_golden_434k_strand_points` |
 | g4 | `strip_row_padding` returns the padded bytes | `fake_g4_readback_padding::width_65_rgba8_round_trips_tight` |
 | g6 | `#[cfg(feature = "wgpu-backend")] pub fn raw(&self) -> &wgpu::Device` in `device.rs` (compiles under both feature sets) | `g6_boundary::no_gpu_library_name_in_the_public_api_or_the_wji` |
 | g6-backend | a public accessor returning a wgpu type in `wgpu_backend.rs` | same |
@@ -74,8 +79,10 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | generation | a slot at the last generation wraps instead of retiring | `device::tests::a_slot_at_the_last_generation_is_retired_not_wrapped` |
 | swap | an unregistered shader maps onto a registered built-in | `fake_g3_validation::a_user_shader_is_never_replaced_by_a_built_in` |
 | substring | entry points match by substring | `fake_g3_validation::entry_points_match_exactly_never_by_substring` |
+| pass-pipeline | `render` no longer checks the pass against its pipeline | `fake_g3_validation::a_pass_that_does_not_match_its_pipeline_is_refused_by_the_device` |
+| pass-size | attachments of different sizes pass the check | `conformance::on_fake::a_pass_must_match_its_pipeline` |
 
-Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). They are read through debug-only
+Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). The lifecycle ones are read through debug-only
 counters in `wgpu_backend.rs` (`Device::lifecycle_counters`: instances created, devices created and destroyed, and
 lifecycle entries made without the lock), so they fail on any driver, not only the NVIDIA one whose races motivated the fixes.
 
@@ -85,6 +92,9 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 | lifecycle-open | `open` does not take the lifecycle lock (job 43) | same |
 | instance-per-open | each open creates its own instance (job 42) | `real_lifecycle::every_open_shares_one_instance` |
 | device-leak | Drop never runs `ManuallyDrop::drop` on the queue and device | `real_lifecycle::eight_devices_dropped_at_once_are_all_destroyed` |
+| info-ids | the wgpu backend reports vendor id 0 | `conformance::real_only::a_real_lavapipe_reports_mesas_ids_and_is_refused_by_its_type` (killed only where the adapter is lavapipe) |
+| depth-always | the depth test always passes in `wgpu_backend.rs` | `conformance::real_only::draw_indexed_37x23_ids_and_depth_at_named_texels` |
+| dispatch-short | every dispatch runs one workgroup short in `wgpu_backend.rs` | `conformance::on_real::compute_golden_434k_strand_points` |
 | open-admits-software | `Device::open` takes the test switch | `conformance::real_only::open_refuses_what_only_the_test_switch_admits` (killed only where the only adapter is software) |
 | census-hardcoded | the OF0 census (`tests/census/mod.rs`) prints a hard-coded feature set instead of `adapter.features()` | `gpu_census::printed_features_equal_adapter_features` |
 
@@ -92,9 +102,5 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
 - `Device::open(precise_math)` of the design and the carried naga FMA patch (naga 29.0.4 comes from crates.io with no `[patch]`).
   The test-adapter switch (owner 2026-12-07) is in: feature `software-adapter-for-tests`, a compile error outside debug builds.
-- Software adapters are still recognized partly by name; the design wants `DeviceType::Cpu` plus vendor/device ids.
-- `Device` does not yet validate a pass against its pipeline (color target count and formats, the depth target's
-  render-target flag). On the real backend wgpu's validation reports a mismatch and the error scopes turn it into `Err`;
-  the fake does not check it.
 - An automated test that opens a real hardware adapter (needs a hardware GPU lane; the Linux lane is lavapipe).
 - `wj_gpu.wji` is a draft: the `&Handle` versus by-value question is unreconciled.

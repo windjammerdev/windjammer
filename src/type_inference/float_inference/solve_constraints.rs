@@ -237,31 +237,4 @@ impl FloatInference {
             _ => {}
         }
     }
-    fn constrain_expr_to_type<'ast>(&mut self, expr: &Expression<'ast>, target_type: &Type) {
-        if let Expression::Identifier { name, .. } = expr {
-            // Variable being returned - store its element type if it's a collection
-            match target_type {
-                Type::Vec(inner) => {
-                    // Vec<T>
-                    self.var_element_types
-                        .insert(name.clone(), (**inner).clone());
-                }
-                Type::Parameterized(type_name, parameters) => {
-                    // Vec<T>, HashMap<K,V>, Option<T>, etc.
-                    let base = crate::type_inference::generic_type_base_name(type_name);
-                    if base == "Vec" && parameters.len() == 1 {
-                        self.var_element_types
-                            .insert(name.clone(), parameters[0].clone());
-                    } else if crate::type_classification::is_map_type_name(base)
-                        && parameters.len() == 2
-                    {
-                        // Store the value type (second parameter)
-                        self.var_element_types
-                            .insert(name.clone(), parameters[1].clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
 }

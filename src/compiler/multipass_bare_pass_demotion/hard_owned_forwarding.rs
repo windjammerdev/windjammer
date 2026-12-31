@@ -14,7 +14,7 @@ use super::param_usage::{
     param_moved_into_let_binding, param_stored_in_struct_literal, stmt_param_usage, ParamUsage,
 };
 use super::readonly_borrow_passthrough::expr_mentions_param;
-use super::HardOwnedCache;
+use super::BarePassContext;
 use crate::analyzer::{OwnershipMode, SignatureRegistry};
 use crate::parser::{Expression, Item, Program, Statement, Type};
 
@@ -60,7 +60,7 @@ pub(super) fn param_forwarded_bare_into_hard_owned_callee(
     param_name: &str,
     registry: &SignatureRegistry,
     programs: &[&Program],
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) -> bool {
     body.iter().any(|stmt| {
         stmt_forwards_bare_into_hard_owned_callee(stmt, param_name, registry, programs, cache)
@@ -72,7 +72,7 @@ fn stmt_forwards_bare_into_hard_owned_callee(
     param_name: &str,
     registry: &SignatureRegistry,
     programs: &[&Program],
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) -> bool {
     match stmt {
         Statement::Expression { expr, .. }
@@ -145,7 +145,7 @@ fn expr_forwards_bare_into_hard_owned_callee(
     param_name: &str,
     registry: &SignatureRegistry,
     programs: &[&Program],
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) -> bool {
     match expr {
         Expression::Call {
@@ -227,13 +227,14 @@ fn callee_arg_is_hard_owned(
     programs: &[&Program],
     callee_name: &str,
     arg_index: usize,
-    cache: &HardOwnedCache,
+    cache: &BarePassContext,
 ) -> bool {
     let cache_key = (callee_name.to_string(), arg_index);
     if let Some(hit) = cache.get(&cache_key) {
         return hit;
     }
-    let result = callee_arg_is_hard_owned_uncached(registry, programs, callee_name, arg_index);
+    let result =
+        callee_arg_is_hard_owned_uncached(registry, programs, callee_name, arg_index, cache);
     cache.insert(cache_key, result);
     result
 }
@@ -243,6 +244,7 @@ fn callee_arg_is_hard_owned_uncached(
     programs: &[&Program],
     callee_name: &str,
     arg_index: usize,
+    ctx: &BarePassContext,
 ) -> bool {
     if callee_arg_expects_shared_ref(registry, callee_name, arg_index)
         || callee_arg_registry_is_borrowed(registry, callee_name, arg_index)
@@ -269,7 +271,9 @@ fn callee_arg_is_hard_owned_uncached(
             matches!(t, Type::Custom(_) | Type::Parameterized(..))
                 && !crate::codegen::rust::types::is_windjammer_text_type(t)
         }) {
-            if let Some((pname, body)) = find_function_body_for_registry_key(programs, &key, pidx) {
+            if let Some((pname, body)) =
+                find_function_body_for_registry_key(programs, &key, pidx, ctx)
+            {
                 if !param_is_readonly_custom_walk_body(body, pname) {
                     return true;
                 }
