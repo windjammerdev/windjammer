@@ -776,7 +776,7 @@ fn run_mode(args: Vec<string>) -> bool {
         }
         measured.push(m)
         if !keep {
-            measured.pop()
+            let _ = measured.pop()
         }
     }
     // every selected program is interpreted once, first: that run is what the other backends are compared with

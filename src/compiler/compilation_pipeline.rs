@@ -18,6 +18,7 @@ use super::dependency_resolution::{
     discover_wj_import_dependency_metadata, discover_wj_toml_path_dependency_metadata,
     metadata_roots_explicit_last, find_wj_files,
 };
+use super::lone_script_modules::{parse_lone_script, LoneBuild};
 use super::salsa_library_build::build_library;
 use crate::compiler_config::CompilerConfig;
 
@@ -161,7 +162,7 @@ pub fn build_project_with_config(
     }
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    let build = super::lone_script_modules::LoneBuild::new(path, &wj_files, library, config)?;
+    let build = LoneBuild::new(path, &wj_files, library, config)?;
     // the crate-wide pre-pass over the constants of every file of the build (as the library build does), so an
     // imported constant (`use crate::grid::SIZE`) types its uses in the importing module
     let sibling_programs = super::lone_script_modules::sibling_programs(build.files());
@@ -170,10 +171,9 @@ pub fn build_project_with_config(
         crate::type_inference::const_table::ConstTable::from_programs(&sibling_programs);
     for file in build.files() {
         let source = std::fs::read_to_string(file)?;
-        let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
-        if let Err(e) = super::emit_parser_warnings(&_parser) {
-            deferred_lint_errors.push(format!("{}", e));
-        }
+        let (_parser, program) = parse_lone_script(file, &source, path, &build, library, config)?;
+        let lint_error = super::emit_parser_warnings(&_parser).err();
+        deferred_lint_errors.extend(lint_error.map(|e| e.to_string()));
 
         if library {
             crate::metadata::merge_file_skeleton_into_crate(&mut crate_metadata, file, &program);

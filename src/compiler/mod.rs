@@ -23,6 +23,8 @@ pub mod multipass_bare_pass_demotion;
 mod salsa_library_build;
 mod std_stubs;
 
+mod std_reexports;
+
 pub use cache_management::write_if_changed;
 pub(crate) use compilation_pipeline::load_path_dep_signatures_into_registry;
 pub(crate) use dependency_resolution::find_library_metadata_root;

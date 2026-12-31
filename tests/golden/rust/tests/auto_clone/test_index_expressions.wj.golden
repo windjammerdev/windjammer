@@ -2,8 +2,8 @@
 fn test_literal_index_auto_clone() {
     let items = vec!["apple".to_string(), "banana".to_string(), "cherry".to_string()];
     let processed = process_item(&items[0]);
-    assert!(items[0] == "apple", "items[0] should still be apple");
-    assert!(processed == "APPLE", "processed should be APPLE");
+    assert(items[0] == "apple", "items[0] should still be apple");
+    assert(processed == "APPLE", "processed should be APPLE");
     println!("✓ Literal index auto-clone works");
 }
 
@@ -12,8 +12,8 @@ fn test_variable_index_auto_clone() {
     let items = vec!["first".to_string(), "second".to_string(), "third".to_string()];
     let idx = 1_usize;
     let processed = process_item(&items[idx]);
-    assert!(items[idx] == "second", "items[idx] should still be second");
-    assert!(processed == "SECOND", "processed should be SECOND");
+    assert(items[idx] == "second", "items[idx] should still be second");
+    assert(processed == "SECOND", "processed should be SECOND");
     println!("✓ Variable index auto-clone works");
 }
 
@@ -23,10 +23,10 @@ fn test_multiple_index_uses() {
     let first = process_item(&items[0]);
     let second = process_item(&items[0]);
     let third = process_item(&items[0]);
-    assert!(first == "A", "first should be A");
-    assert!(second == "A", "second should be A");
-    assert!(third == "A", "third should be A");
-    assert!(items[0] == "a", "items[0] should still be a");
+    assert(first == "A", "first should be A");
+    assert(second == "A", "second should be A");
+    assert(third == "A", "third should be A");
+    assert(items[0] == "a", "items[0] should still be a");
     println!("✓ Multiple index uses auto-clone works");
 }
 

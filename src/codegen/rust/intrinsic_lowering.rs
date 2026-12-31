@@ -10,6 +10,12 @@ use crate::parser::{Expression, Literal, Type};
 
 use super::CodeGenerator;
 
+/// The built-in a macro node (`name!(..)`, or the `format` node the parser makes of `"${x}"`) stands for. A program
+/// cannot declare a macro, so nothing of the program's can have the name. `None` for a macro of Rust's own (`write!`).
+pub(super) fn macro_node_intrinsic(name: &str) -> Option<Intrinsic> {
+    Intrinsic::from_macro_name(name)
+}
+
 /// Standard-library functions a `use` brings into scope by name: `use std::log::debug`,
 /// `use std::log::{debug, info}` and `use std::log::*` (every intrinsic-named function the module exports).
 pub(super) fn std_fn_names_imported_by(path: &[String], out: &mut std::collections::HashSet<String>) {
@@ -189,5 +195,13 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         format!("dbg!({inner})")
+    }
+
+    /// Std's own `assert` that this file imports (`use std::test::assert`) is the intrinsic. The program's own function
+    /// of that name is a call like any other.
+    pub(in crate::codegen::rust) fn calls_imported_std_assert(&self, func_name: &str) -> bool {
+        Intrinsic::from_call_name(func_name) == Some(Intrinsic::Assert)
+            && !self.bare_callee_is_declared_free_fn(func_name)
+            && self.std_callee(func_name).runtime.is_some()
     }
 }
