@@ -5,9 +5,9 @@
 //! it. Run by `wj build` and the compiled pipeline through `forbidden_rust_patterns`.
 
 use super::task_structure::children;
+use crate::migrations::removed_names;
 use crate::parser::ast::core::{Expression, Statement};
 use crate::parser::*;
-use crate::stdlib_surface::removed_names;
 
 /// Diagnostic code of a removed std name (the code `wj check` gives the same call).
 pub const CODE: &str = "WJ0002";
@@ -38,7 +38,8 @@ fn render(method: &str, line: usize, column: usize) -> String {
     } else {
         "; invalid UTF-8 is an `Err` naming the first bad byte, so there is no lossy form"
     };
-    format!("error[{CODE}]: cannot find function `{method}` in `String`: `String::{method}` was removed\n  --> line {line}:{column}\n  = help: the one bytes-to-string decode is `encoding::utf8_decode(bytes) -> Result<string, string>` (`use std::encoding`){fix}")
+    let what = removed_names::removed_decode_message(method);
+    format!("error[{CODE}]: {what}\n  --> line {line}:{column}\n  = help: the one bytes-to-string decode is `encoding::utf8_decode(bytes) -> Result<string, string>` (`use std::encoding`){fix}")
 }
 
 fn declares_string(items: &[Item<'_>]) -> bool {

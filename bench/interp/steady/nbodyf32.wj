@@ -1,0 +1,92 @@
+// The nbody kernel in f32: every operation rounds to f32 (the Node twin uses Math.fround). The seed moves one body; every
+// position and velocity is folded in, truncated at 1/1024.
+use std::env
+use std::time::Instant
+
+const P: int = 1000000007
+
+fn fold(h: int, v: int) -> int {
+    (h * 31 + v % P + P) % P
+}
+
+struct Body {
+    x: f32,
+    y: f32,
+    z: f32,
+    vx: f32,
+    vy: f32,
+    vz: f32,
+    m: f32,
+}
+
+fn advance(bodies: Vec<Body>, dt: f32) {
+    let n = bodies.len()
+    let mut i = 0
+    while i < n {
+        let mut j = i + 1
+        while j < n {
+            let dx = bodies[i].x - bodies[j].x
+            let dy = bodies[i].y - bodies[j].y
+            let dz = bodies[i].z - bodies[j].z
+            let d2 = dx * dx + dy * dy + dz * dz
+            let mag = dt / (d2 * d2.sqrt())
+            let mj = bodies[j].m
+            let mi = bodies[i].m
+            bodies[i].vx -= dx * mj * mag
+            bodies[i].vy -= dy * mj * mag
+            bodies[i].vz -= dz * mj * mag
+            bodies[j].vx += dx * mi * mag
+            bodies[j].vy += dy * mi * mag
+            bodies[j].vz += dz * mi * mag
+            j += 1
+        }
+        i += 1
+    }
+    let mut k = 0
+    while k < n {
+        bodies[k].x += dt * bodies[k].vx
+        bodies[k].y += dt * bodies[k].vy
+        bodies[k].z += dt * bodies[k].vz
+        k += 1
+    }
+}
+
+fn kernel(steps: int, seed: int) -> int {
+    let mut bodies: Vec<Body> = Vec::new()
+    bodies.push(Body { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, m: 39.47 })
+    bodies.push(Body { x: 4.84, y: -1.16, z: -0.10, vx: 0.60, vy: 2.81, vz: -0.02, m: 0.037 })
+    bodies.push(Body { x: 8.34, y: 4.12, z: -0.40, vx: -1.01, vy: 1.82, vz: 0.008, m: 0.011 })
+    bodies.push(Body { x: 12.89, y: -15.11, z: -0.22, vx: 1.08, vy: 0.86, vz: -0.01, m: 0.0017 })
+    bodies.push(Body { x: 15.37, y: -25.91, z: 0.17, vx: 0.97, vy: 0.59, vz: -0.03, m: 0.002 })
+    bodies[1].x += ((seed % 1000) as f32) / 1024.0
+    let mut step = 0
+    while step < steps {
+        advance(bodies, 0.01)
+        step += 1
+    }
+    let mut h = seed
+    for b in bodies {
+        h = fold(fold(fold(h, (b.x * 1024.0) as int), (b.y * 1024.0) as int), (b.z * 1024.0) as int)
+        h = fold(
+            fold(fold(h, (b.vx * 1024.0) as int), (b.vy * 1024.0) as int),
+            (b.vz * 1024.0) as int,
+        )
+    }
+    h
+}
+
+fn main() {
+    let args = env::args()
+    let iters = args[1].parse::<int>() ?? 0
+    let size = args[2].parse::<int>() ?? 0
+    let mut seed = args[3].parse::<int>() ?? 0
+    let mut k = 1
+    while k <= iters {
+        let t0 = Instant::now()
+        seed = kernel(size, seed)
+        let ns = t0.elapsed().as_nanos()
+        eprintln("ITER_NS ${k} ${ns} ${seed}")
+        k += 1
+    }
+    println("${seed}")
+}

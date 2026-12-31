@@ -15,4 +15,4 @@ stderr line
 ❌ 1 NEW failure(s) — these must be fixed:
    ✗ dup::t
 
-To add to known failures (if intentional): append to .config/known-test-failures.txt
+To add to known failures (if intentional): append to .config/known-test-failures.d

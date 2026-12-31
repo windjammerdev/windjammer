@@ -5,6 +5,7 @@
 // expect: ${x}
 // expect: ${x}
 // expect: 7
+// expect: $7
 fn main() {
     let x = 7
     println("cost: $$5")
@@ -14,4 +15,5 @@ fn main() {
 //~@14 WARN W0017 prints `${` literally
     println("$\{x}")
     println("${x}")
+    println("\$${x}")
 }

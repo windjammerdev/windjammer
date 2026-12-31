@@ -197,6 +197,7 @@ pub fn analyze_types<'db>(
         .outcome(db)
         .result
         .clone()
+        .map(crate::module_system::std_names::resolved)
         .unwrap_or_else(|_| parser::Program::new(vec![]));
     TypedProgram::new(db, program)
 }

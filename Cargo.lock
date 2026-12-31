@@ -2319,9 +2319,9 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -5217,6 +5217,7 @@ dependencies = [
  "url",
  "windows-sys 0.61.2",
  "wj-gpu-worker",
+ "wj-lane-kernel",
 ]
 
 [[package]]
@@ -5312,6 +5313,7 @@ dependencies = [
  "js-sys",
  "jsonwebtoken",
  "libc",
+ "libsqlite3-sys",
  "log",
  "mime_guess",
  "once_cell",
@@ -5789,6 +5791,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wj-float"
+version = "0.50.0"
+
+[[package]]
 name = "wj-gpu-worker"
 version = "0.50.0"
 dependencies = [
@@ -5796,7 +5802,12 @@ dependencies = [
  "libc",
  "pollster",
  "wgpu",
+ "wj_gpu",
 ]
+
+[[package]]
+name = "wj-lane-kernel"
+version = "0.50.0"
 
 [[package]]
 name = "wj_gpu"

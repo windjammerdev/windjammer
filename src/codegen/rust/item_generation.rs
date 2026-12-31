@@ -49,7 +49,7 @@ impl<'ast> CodeGenerator<'ast> {
             .all(|(a, b)| a.name == b.name)
     }
 
-    pub(super) fn generate_struct(&mut self, s: &StructDecl) -> String {
+    pub(super) fn generate_struct(&mut self, s: &StructDecl<'ast>) -> String {
         let mut output = String::new();
         let mut derives_deserialize = false;
 
@@ -103,9 +103,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -173,9 +171,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -225,7 +221,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Add where clause if present
-        output.push_str(&codegen_helpers::format_where_clause(&s.where_clause));
+        output.push_str(&self.where_clause_to_rust(&s.where_clause));
 
         // Check for tuple struct: struct Name(T1, T2);
         if let Some(tuple_types) = &s.tuple_fields {
@@ -275,22 +271,19 @@ impl<'ast> CodeGenerator<'ast> {
                             match key.as_str() {
                                 "short" => {
                                     // short takes a character literal
-                                    format!("short = {}", self.generate_expression_immut(expr))
+                                    format!("short = {}", self.generate_initializer(expr))
                                 }
                                 "long" => {
                                     // long takes a string literal
-                                    format!("long = {}", self.generate_expression_immut(expr))
+                                    format!("long = {}", self.generate_initializer(expr))
                                 }
                                 "default_value" => {
-                                    format!(
-                                        "default_value = {}",
-                                        self.generate_expression_immut(expr)
-                                    )
+                                    format!("default_value = {}", self.generate_initializer(expr))
                                 }
                                 "help" => {
-                                    format!("help = {}", self.generate_expression_immut(expr))
+                                    format!("help = {}", self.generate_initializer(expr))
                                 }
-                                _ => format!("{} = {}", key, self.generate_expression_immut(expr)),
+                                _ => format!("{} = {}", key, self.generate_initializer(expr)),
                             }
                         })
                         .collect();
@@ -302,9 +295,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let args: Vec<String> = decorator
                         .arguments
                         .iter()
-                        .map(|(key, expr)| {
-                            format!("{} = {}", key, self.generate_expression_immut(expr))
-                        })
+                        .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                         .collect();
                     output.push_str(&args.join(", "));
                     output.push_str(")]\n");
@@ -459,11 +450,23 @@ impl<'ast> CodeGenerator<'ast> {
     /// arguments (`Reg<int, Map<string, int>>`) rendered by the same mapper as every other type.
     pub(super) fn rust_impl_target(&self, impl_block: &ImplBlock) -> String {
         if impl_block.target_type_args.is_empty() {
-            return Self::rust_impl_target_name(&impl_block.type_name);
+            return self.spell_std_item(&Self::rust_impl_target_name(&impl_block.type_name));
         }
-        let head = impl_block.type_name.split('<').next().unwrap_or(&impl_block.type_name);
-        let args: Vec<String> = impl_block.target_type_args.iter().map(|t| self.type_to_rust(t)).collect();
-        format!("{}<{}>", Self::rust_impl_target_name(head), args.join(", "))
+        let head = impl_block
+            .type_name
+            .split('<')
+            .next()
+            .unwrap_or(&impl_block.type_name);
+        let args: Vec<String> = impl_block
+            .target_type_args
+            .iter()
+            .map(|t| self.type_to_rust(t))
+            .collect();
+        format!(
+            "{}<{}>",
+            self.spell_std_item(&Self::rust_impl_target_name(head)),
+            args.join(", ")
+        )
     }
 
     pub(super) fn generate_enum(&mut self, e: &EnumDecl) -> String {
@@ -608,7 +611,14 @@ impl<'ast> CodeGenerator<'ast> {
         // Generate supertraits: trait Manager: Employee + Person
         if !trait_decl.supertraits.is_empty() {
             output.push_str(": ");
-            output.push_str(&trait_decl.supertraits.join(" + "));
+            output.push_str(
+                &trait_decl
+                    .supertraits
+                    .iter()
+                    .map(|t| self.spell_std_item(t))
+                    .collect::<Vec<_>>()
+                    .join(" + "),
+            );
         }
 
         output.push_str(" {\n");
@@ -891,7 +901,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         if let Some(trait_name) = &impl_block.trait_name {
             // Trait implementation: impl<T> Trait<TypeArgs> for Type<T>
-            output.push_str(trait_name);
+            output.push_str(&self.spell_std_item(trait_name));
 
             // Generate trait type arguments if present: From<int> -> From<i64>
             if let Some(type_args) = &impl_block.trait_type_args {
@@ -910,7 +920,7 @@ impl<'ast> CodeGenerator<'ast> {
 
         // Generic impl header type params (for per-method where clauses).
         let merged_where = impl_block.where_clause.clone();
-        let where_text = codegen_helpers::format_where_clause(&merged_where);
+        let where_text = self.where_clause_to_rust(&merged_where);
         output.push_str(&where_text);
 
         output.push_str(" {\n");
@@ -1552,9 +1562,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let args: Vec<String> = decorator
                     .arguments
                     .iter()
-                    .map(|(key, expr)| {
-                        format!("{} = {}", key, self.generate_expression_immut(expr))
-                    })
+                    .map(|(key, expr)| format!("{} = {}", key, self.generate_initializer(expr)))
                     .collect();
                 output.push_str(&args.join(", "));
                 output.push_str(")]\n");
