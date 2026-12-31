@@ -204,11 +204,15 @@ the better contract (no clone at the call site), so the parameter case should fo
 **Example.** `let b2 = consume(b)` with `b` unused afterwards emits `consume(b)`.
 **Decided by.** The liveness fact `ir::liveness::last_moves` (per read, by node identity; parameters and plain
 `let` bindings only; a read is not last inside a loop the binding outlives, inside a closure, or while a binding
-initialized from it may still hold a borrow). The Rust backend hands the bindings that die in each statement to every reuse-clone
+initialized from it may still hold a borrow; the condition of an `if` is a `bool`, so a binding initialized by the
+`if` borrows nothing the condition alone read). The Rust backend hands the bindings that die in each statement to every reuse-clone
 query (`codegen/rust/move_at_last_use.rs`), so no statement-index heuristic can re-add a clone there.
 **Status.** Conforms for bare owned bindings (`tests/inference_corpus/move_at_last_use.wj`: `wrap(b, ..)`
 after `push_bag(&mut b, ..)`, `self.touch(k)` after `self.order.push(k.clone())`). Mutation check: a
 liveness that marks every read last is rejected by rustc (`mutation_always_move_liveness_is_rejected`).
+An arm that moves a value its `if` condition read (`let s = if !v.is_empty() { pack(v) } else { .. }`) moves at the
+last use and copies in every case that still needs the value (`tests/liveness_corpus/if_condition_read_then_arm_move.wj`,
+with its own mutation check `mutation_always_move_liveness_is_rejected_on_the_if_condition_corpus`).
 Open: a clone of an element or field (`svo[0].clone()`) is a place clone, not a last-use decision
 (CLONE-BORROWED-TO-OWNED); `explain` still reports it as D-CLONE-LASTUSE.
 
@@ -348,6 +352,13 @@ and `x: i32` (rustc E0277).
 **Why.** One default removes width churn; i64 does not overflow on common literals.
 **Status.** Diverges (D-NUM-DEFAULT): the unified solver hard-codes `i32` for every unsuffixed literal and the legacy
 integer solver defaults to `i32`. `let big = 3000000000` emits `3000000000_i32` (a rustc deny-by-default error).
+**Amendment (2026-12-22).** The status above is out of date for the unified solver. Since 01a5d76ce
+(2026-10-18) `resolve_numeric_classes` in `src/ir/solver.rs` defaults an unconstrained integer class to `i64`, and
+`let big = 3000000000` emits `3000000000_i64` (pinned compiled and interpreted by the `literal_default_*` tests in
+`tests/inference_differential_test.rs`). What still diverges (D-NUM-DEFAULT): an integer class that
+`ir::numeric_facts` withholds from the backend is printed by the legacy `type_inference/int_inference` fallback, whose
+default is `i32`. Two shapes are known: a `let` in a trait default method body, and a closure local added to a typed
+closure parameter. Both are open and belong to the weak-default marker design item.
 
 ### NUM-DEFAULT-FLOAT
 **Rule (ADR-0015 section 1).** A float class with no constraint is `float` (f64).

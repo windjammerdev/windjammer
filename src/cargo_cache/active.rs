@@ -28,11 +28,21 @@ fn lock_file(path: &Path, create: bool) -> std::io::Result<File> {
         .open(path)
 }
 
+/// A locked file, unlocked when dropped. Closing the file is not enough: a child process started on another thread
+/// shares the open file until it runs its program, and the lock would stay taken for that long.
+pub(super) struct Held(pub(super) File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// One cargo run owning a target tree from its first compile to its last test; released when dropped (or when the
 /// process ends, even when killed).
 #[must_use = "the tree is serialized only while this value lives"]
 pub struct BuildLock {
-    _file: File,
+    _file: Held,
 }
 
 /// Wait until no other process is running a build-and-test cycle in the tree at `tree`, then own it.
@@ -54,7 +64,7 @@ pub fn serialize_builds(tree: &Path) -> Result<BuildLock, String> {
     fs::create_dir_all(tree).map_err(|e| fail("create the directory of", e))?;
     let file = lock_file(&path, true).map_err(|e| fail("open", e))?;
     file.lock().map_err(|e| fail("lock", e))?;
-    Ok(BuildLock { _file: file })
+    Ok(BuildLock { _file: Held(file) })
 }
 
 /// Both holds a `wj test` run keeps on its verify tree, taken in the one order that is safe.
@@ -86,12 +96,23 @@ pub fn own_tree(tree: &Path) -> Result<OwnedTree, String> {
 /// A tree held by a build; released when dropped (or when the process ends).
 #[must_use = "the tree is held only while this value lives"]
 pub struct TreeLock {
-    _file: File,
+    _file: Held,
+    /// The cache root's build lease, for a hold that lasts a whole cargo run (`leasing`).
+    _lease: Option<super::machine::Lease>,
+}
+
+impl TreeLock {
+    /// Also lease the cache root `root` for as long as the tree is held: the machine-wide GC, which may run in any
+    /// other process, then leaves the whole root alone.
+    pub fn leasing(mut self, root: &Path) -> Self {
+        self._lease = super::machine::lease_root(root);
+        self
+    }
 }
 
 /// Hold the target tree of `kind` for a build.
 pub fn hold(kind: TargetKind) -> Option<TreeLock> {
-    hold_path(&super::target_dir(kind))
+    hold_path(&super::target_dir(kind)).map(|tree| tree.leasing(&super::cache_root()))
 }
 
 /// Hold the target tree at `tree` for a build.
@@ -116,7 +137,10 @@ pub fn hold_path(tree: &Path) -> Option<TreeLock> {
         // names an earlier holder that still shares it
         let _ = writeln!(file, "{}", std::process::id());
     }
-    Some(TreeLock { _file: file })
+    Some(TreeLock {
+        _file: Held(file),
+        _lease: None,
+    })
 }
 
 /// The pid of a live build that holds the target tree at `tree` (or one directly inside it), if any.
@@ -193,7 +217,9 @@ pub fn newest_mtime(path: &Path) -> Option<SystemTime> {
             if name == LOCK_FILE || name == BUILD_LOCK_FILE || name == super::evict::MARKER {
                 continue;
             }
-            let t = if p.is_dir() { newest_mtime(&p) } else { e.metadata().and_then(|m| m.modified()).ok() };
+            // a link is dated as the link it is, never followed: around a loop, or to files somewhere else
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            let t = if is_dir { newest_mtime(&p) } else { e.metadata().and_then(|m| m.modified()).ok() };
             newest = newest.max(t);
         }
     }

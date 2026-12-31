@@ -32,9 +32,7 @@ impl<'ast> CodeGenerator<'ast> {
         // `h.run(x)` / `(h.run)(x)` where `run` is a callable field and the struct declares no method `run`
         if type_args.is_none()
             && self.calls_callable_field(object, method) {
-                let obj = self.generate_expression(object);
-                let args: Vec<String> = arguments.iter().map(|(_, a)| self.generate_expression(a)).collect();
-                return format!("({obj}.{method})({})", args.join(", "));
+                return self.callable_field_call(object, method, arguments);
             }
         // WJ-LANG-04: `.string()` is the idiomatic Windjammer alias for string conversion.
         let method = if method == "string" {
@@ -161,7 +159,11 @@ impl<'ast> CodeGenerator<'ast> {
             type_name,
         );
         let args = self.copy_receiver_borrows_into_mut_call(object, effective_method, arguments, &method_signature, args);
-        self.mc_finalize_method_call_expression(
+        // The std float `sum()` is the correctly rounded exact sum (`float_sum.rs`), not Rust's left-to-right `Sum`.
+        let float_sum = self.float_sum_applies(receiver_type_name.as_deref(), effective_method, type_args, arguments.len());
+        let no_type_args: Option<Vec<Type>> = None;
+        let type_args = if float_sum { &no_type_args } else { type_args };
+        let emitted = self.mc_finalize_method_call_expression(
             object,
             effective_method,
             type_args,
@@ -170,6 +172,11 @@ impl<'ast> CodeGenerator<'ast> {
             obj_str,
             args,
             prev_float,
-        )
+        );
+        if float_sum {
+            self.wrap_float_sum(emitted)
+        } else {
+            emitted
+        }
     }
 }

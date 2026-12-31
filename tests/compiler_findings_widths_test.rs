@@ -11,7 +11,7 @@
 ))]
 //! Width findings reduced from compiling a large multi-module program (integer and float widths). Each program
 //! in `tests/compiler_findings_widths/` is valid Windjammer; the Rust the compiler generates for it must
-//! type-check. Tests that still fail are listed in `.config/known-test-failures.txt` (owner: the numeric
+//! type-check. Tests that still fail are listed in `.config/known-test-failures.d` (owner: the numeric
 //! solver, convergence C4 / option C).
 
 use std::path::Path;

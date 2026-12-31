@@ -74,6 +74,13 @@ A loop variable is different: changing the variable of `for x in xs` would chang
 offers both rewrites, `for x in mut xs` to change the elements and `for mut x in xs.clone()` for a scratch copy. That
 choice is yours, so `wj fix` leaves it alone ([Values and types](values-and-types.md#loop-variables-too) explains the rule).
 
+`wj fix --to 0.50.0` moves code across releases. Each release that renames or removes something has a rule file,
+`migrations/to-X.Y.Z.wj`, and `--to` applies the files of every release after the one the code is on, oldest first. That
+release comes from `--from`, or else from the project's toolchain pin (`[toolchain] wj` in `wj.toml`); with neither,
+`wj fix` asks for `--from` rather than guess. Without `--apply` it only reports, per file, the rewrites each rule would
+make, and lists what no rule can rewrite mechanically as notes. `--apply` writes the files, but only in a git work tree
+with no uncommitted changes, so `git diff` shows exactly what the migration did; `--allow-dirty` lifts that check.
+
 ## Run: interpreted, verified, compiled
 
 `wj run` interprets by default: no build step, and the first line of output arrives at once. Three flags change what you
@@ -127,6 +134,12 @@ $ wj cache status
 Windjammer Cargo cache
 $ wj cache prune
 ```
+
+You never have to clean the cache yourself. Everything `wj` caches on your machine, across all your checkouts, stays
+under one budget: the smaller of 10% of the disk and 50 GiB (`[cache] max_gib` in `~/.wj/config.toml` changes it). Once
+a day a `wj` command starts a cleanup in the background that removes caches unused for a week and then the least
+recently used ones until the total fits; it never touches a cache a build is using. `wj cache status` shows every
+cache, the total and the budget, and `wj cache gc` runs the cleanup now (`--dry-run` only shows what it would remove).
 
 `wj cache prune` reclaims old incremental build data. It leaves alone anything a running build holds or wrote within the
 last hour, and it is more aggressive when the disk is nearly full; `--aggressive` and `--force` widen it. `wj cache warm`

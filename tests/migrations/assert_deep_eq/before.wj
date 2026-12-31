@@ -1,0 +1,9 @@
+use std::test
+
+fn main() {
+    let xs = [1, 2, 3]
+    assert_deep_eq(xs, [1, 2, 3])
+    // assert_deep_eq(&x) in a comment stays
+    let label = "assert_deep_eq("
+    println("${label} passed")
+}
