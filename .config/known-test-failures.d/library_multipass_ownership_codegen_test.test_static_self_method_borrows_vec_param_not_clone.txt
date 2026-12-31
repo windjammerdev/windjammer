@@ -1,0 +1,2 @@
+# owner: ownership
+library_multipass_ownership_codegen_test::test_static_self_method_borrows_vec_param_not_clone

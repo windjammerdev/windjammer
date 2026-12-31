@@ -1,0 +1,27 @@
+// The program's own `Vec` is not std's list: a writing loop over one is refused as the walker refuses it, not run as an
+// index loop up to the `len` the struct happens to declare (resolved/formut.rs).
+struct P {
+    x: f64,
+}
+
+struct Vec<T> {
+    first: T,
+}
+
+impl<T> Vec<T> {
+    fn len(self) -> int {
+        0
+    }
+}
+
+fn bump(mut v: Vec<P>) -> f64 {
+    for p in mut v {
+        p.x += 1.0
+    }
+    v.first.x
+}
+
+fn main() {
+    println("start")
+    println("${bump(Vec { first: P { x: 1.0 } })}")
+}

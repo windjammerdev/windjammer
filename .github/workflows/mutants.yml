@@ -1,0 +1,113 @@
+name: Mutants
+
+# cargo-mutants over the command layer, the scope and the acceptance tests of scripts/mutants.sh: 10 shards through
+# scripts/ci/shard.wj, which fails a shard that tested 0 mutants. Each mutant rebuilds the compiler and the test program,
+# about 8 minutes on 4 cores, so a shard tests about 30 of them and the whole scope takes ROUNDS weeks. The week number
+# picks the round; a manual run can name one. Each shard uploads its mutants.out directory: the missed and timed-out
+# mutants are the report to read.
+#
+# GitHub reads schedules and the manual trigger from the default branch only: this file runs once it is there too. A
+# scheduled run then checks out MUTANTS_REF, the branch the work happens on.
+
+on:
+  schedule:
+    - cron: '17 5 * * 0'   # Sundays 05:17 UTC
+  workflow_dispatch:
+    inputs:
+      round:
+        description: 'Round to run, 0 to ROUNDS-1 (empty: the round of this week)'
+        default: ''
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MUTANTS_REF: next/v0.50.0
+  ROUNDS: 18
+
+jobs:
+  shard:
+    name: mutants shard ${{ matrix.shard }}/10
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      # half the shards at a time, so pull-request CI keeps runners while this runs
+      max-parallel: 5
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'schedule' && env.MUTANTS_REF || github.ref }}
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.1
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - name: Restore cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-mutants-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-mutants-registry-
+      - name: Build wj and install cargo-mutants (the version the lanes pinned)
+        run: |
+          set -eu
+          cargo build --release --bin wj
+          cargo install cargo-mutants --version 27.1.0 --locked
+      - name: Scope and tests
+        # written here, not committed: scripts/mutants.sh passes the same options itself. The cargo options belong in
+        # additional_cargo_args: without them cargo-mutants builds every test target in the dev profile first.
+        # copy_vcs: `wj doctor --expect-head` has an acceptance case that needs the checkout's .git in the copy.
+        run: |
+          set -eu
+          test ! -e .cargo/mutants.toml
+          cat > .cargo/mutants.toml <<'EOF'
+          examine_globs = ["src/cli/*.rs", "src/bin/wj_cli_cmds.rs", "src/linter/*.rs", "src/test_runner/*.rs"]
+          additional_cargo_args = ["--release", "--test", "all"]
+          additional_cargo_test_args = ["--", "promise_registry_test::", "fmt_fix_semantics_test::", "check_build_differential_test::", "installed_binary_smoke_test::"]
+          minimum_test_timeout = 300
+          copy_vcs = true
+          EOF
+      - name: The acceptance tests pass without a mutant
+        # a red baseline makes cargo-mutants test nothing, and filters that match nothing would let every mutant live
+        run: |
+          set -eu
+          . scripts/lib/test-count.sh
+          if ! cargo test --release --test all -- promise_registry_test:: fmt_fix_semantics_test:: \
+              check_build_differential_test:: installed_binary_smoke_test:: > baseline.txt 2>&1; then
+            tail -n 60 baseline.txt; exit 1
+          fi
+          tc_require baseline.txt
+      - name: Run shard
+        timeout-minutes: 300
+        env:
+          SHARD_K: ${{ matrix.shard }}
+          ROUND: ${{ inputs.round }}
+        run: |
+          set -eu
+          round="${ROUND:-$(( $(date -u +%s) / 604800 % ROUNDS ))}"
+          case "$round" in ''|*[!0-9]*) echo "round must be a number, got '$round'"; exit 2 ;; esac
+          round=$(( 10#$round ))   # "08" is eight, not a bad octal number
+          [ "$round" -lt "$ROUNDS" ] || { echo "round $round is not below $ROUNDS"; exit 2; }
+          ./target/release/wj run --interpret --allow process --allow fs.read --allow fs.write --allow env.read \
+            scripts/ci/shard.wj --kind mutants --shard "$(( round * 10 + SHARD_K ))" --of "$(( ROUNDS * 10 ))" \
+            --os ubuntu-latest --out shard.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: mutants-shard-${{ matrix.shard }}
+          path: |
+            shard.json
+            mutants.out/
+          retention-days: 14
+          if-no-files-found: warn

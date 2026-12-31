@@ -30,7 +30,7 @@ function returns `Vec<int>`); `total` fails the same way (`n += s.len()` where `
 `int` is the language integer, so `.len()` and loop counters used as `int` should be converted (or inferred as `int`)
 consistently. See also `ownership-and-width-ratchet-residue.md`.
 
-Status: handed to the convergence / numeric-solver stream. Ratchet: `ecosystem_findings_handoff_test::index_counter_pushed_to_vec_int_keeps_one_width` and `len_into_int_field_converts`, listed in `.config/known-test-failures.txt`. Blocks the ecosystem `wj-grep` app (`out.push(i + 1_usize)` into `Vec<int>`).
+Status: handed to the convergence / numeric-solver stream. Ratchet: `ecosystem_findings_handoff_test::index_counter_pushed_to_vec_int_keeps_one_width` and `len_into_int_field_converts`, listed in `.config/known-test-failures.d`. Blocks the ecosystem `wj-grep` app (`out.push(i + 1_usize)` into `Vec<int>`).
 
 Second error behind the width one (ecosystem `wj-grep`, `adapters/runner.wj`): after the width is fixed the app still fails with `E0382: use of moved value
 replacement ... in previous iteration of loop`. `pub fn run(cmd: Command)` is emitted with an owned `cmd` (pub-API restore of an analyzed-borrowed formal), but its
