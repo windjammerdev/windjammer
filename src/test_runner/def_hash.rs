@@ -110,4 +110,40 @@ mod tests {
             assert_ne!(base[at], hashes(&edit)[at], "{edit}");
         }
     }
+
+    #[test]
+    fn the_doc_comments_of_every_kind_of_item_are_left_out() {
+        let of = |src: &str| item_hash(&parse(src).items[0]);
+        for (plain, documented, edited) in [
+            (
+                "fn f() -> int { 1 }",
+                "/// D\nfn f() -> int { 1 }",
+                "fn f() -> int { 2 }",
+            ),
+            (
+                "struct S { a: int }",
+                "/// D\nstruct S {\n    /// d\n    a: int }",
+                "struct S { b: int }",
+            ),
+            (
+                "enum E { A, B }",
+                "/// D\nenum E {\n    /// d\n    A, B }",
+                "enum E { A, C }",
+            ),
+            (
+                "trait T { fn g(self) -> int }",
+                "/// D\ntrait T {\n    /// d\n    fn g(self) -> int }",
+                "trait T { fn h(self) -> int }",
+            ),
+            (
+                "impl S { fn g(self) -> int { 1 } }",
+                "impl S {\n    /// d\n    fn g(self) -> int { 1 } }",
+                "impl S { fn g(self) -> int { 2 } }",
+            ),
+            ("m!(1)", "/// D\nm!(1)", "m!(2)"),
+        ] {
+            assert_eq!(of(plain), of(documented), "{documented}");
+            assert_ne!(of(plain), of(edited), "{edited}");
+        }
+    }
 }

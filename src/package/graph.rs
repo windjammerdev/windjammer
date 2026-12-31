@@ -434,7 +434,7 @@ pub fn is_windjammer_path_dep(dir: &Path) -> bool {
 
 /// `path = "../pkg/build"` names the generated output of the Windjammer package `../pkg`: the package is the
 /// dependency (its `src/` and `wj.toml`), not the Rust crate that was transpiled from it.
-fn package_of_build_output(dir: PathBuf) -> PathBuf {
+pub(crate) fn package_of_build_output(dir: PathBuf) -> PathBuf {
     if dir.file_name().is_some_and(|n| n == "build") && classify(&dir) == DepKind::Rust {
         if let Some(parent) = dir.parent() {
             if classify(parent) == DepKind::Windjammer {
@@ -622,9 +622,32 @@ pub fn build_order(root: &Path) -> Result<Vec<BuildStep>, String> {
     package_graph(root, false).map(|g| g.steps)
 }
 
+/// The error for a dependency cycle, the one `package_graph` and `wj.lock` give: the packages on the
+/// cycle as they were declared (`chain`, from the package depended on again), then `closing`, the key
+/// under which it is depended on again, then the canonical directory `dir` of that package. Each
+/// package is named as it was declared there, so a package declared under two keys shows both.
+pub(crate) fn cycle_message<'a>(
+    chain: impl IntoIterator<Item = &'a str>,
+    closing: &'a str,
+    dir: &Path,
+) -> String {
+    let chain: Vec<String> = chain
+        .into_iter()
+        .chain([closing])
+        .map(|name| format!("`{name}`"))
+        .collect();
+    format!(
+        "dependency cycle through `{closing}`: {} ({})",
+        chain.join(" -> "),
+        dir.display()
+    )
+}
+
 /// The graph of [`build_order`] with the project's own declarations. `with_dev`: the project's `[dev-dependencies]`
 /// join its `[dependencies]` (what its tests see; a dependency's own dev-dependencies are never part of a build).
 /// Each manifest's paths resolve against its own directory, and git checkouts share the project's cache and lock.
+/// A cycle is the error of [`cycle_message`], whose chain names each package by the key it was declared under (the
+/// project by its `[package]` name), then the canonical directory of the package depended on again.
 pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String> {
     fn key(dir: &Path) -> PathBuf {
         std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
@@ -634,7 +657,8 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         lock: BTreeMap<String, LockEntry>,
         dirty: bool,
         seen: Vec<PathBuf>,
-        stack: Vec<PathBuf>,
+        /// The packages being visited, root first: canonical directory and the name declared for it.
+        stack: Vec<(PathBuf, String)>,
         out: Vec<BuildStep>,
     }
     fn visit(w: &mut Walk<'_>, mut direct: Vec<DepNode>) -> Result<Vec<PathBuf>, String> {
@@ -643,15 +667,17 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         for node in direct.into_iter().filter(|n| n.kind == DepKind::Windjammer) {
             let Some(dep_root) = node.root.clone() else { continue };
             let k = key(&dep_root);
-            if w.stack.contains(&k) {
-                return Err(format!("dependency cycle through `{}` ({})", node.name, dep_root.display()));
+            if let Some(at) = w.stack.iter().position(|(d, _)| *d == k) {
+                // the chain of declared names from the package depended on again back to it
+                let names = w.stack[at..].iter().map(|(_, name)| name.as_str());
+                return Err(cycle_message(names, &node.name, &k));
             }
             roots.push(k.clone());
             if w.seen.contains(&k) {
                 continue;
             }
             w.seen.push(k.clone());
-            w.stack.push(k.clone());
+            w.stack.push((k.clone(), node.name.clone()));
             let declares = resolve_in(w.cache_root, &dep_root, &mut w.lock, Policy::Follow, &mut w.dirty);
             let depends_on = declares.clone().and_then(|d| visit(w, d));
             w.stack.pop();
@@ -659,7 +685,20 @@ pub fn package_graph(root: &Path, with_dev: bool) -> Result<PackageGraph, String
         }
         Ok(roots)
     }
-    let mut w = Walk { cache_root: root, lock: lock::read(root), dirty: false, seen: Vec::new(), stack: vec![key(root)], out: Vec::new() };
+    let root_name = crate::module_system::project::package_name(root).unwrap_or_else(|| {
+        key(root).file_name().map_or_else(
+            || root.display().to_string(),
+            |n| n.to_string_lossy().to_string(),
+        )
+    });
+    let mut w = Walk {
+        cache_root: root,
+        lock: lock::read(root),
+        dirty: false,
+        seen: Vec::new(),
+        stack: vec![(key(root), root_name)],
+        out: Vec::new(),
+    };
     let mut declares = resolve_in(root, root, &mut w.lock, Policy::Follow, &mut w.dirty)?;
     if with_dev {
         for dev in resolve_table_in(root, root, &mut w.lock, Policy::Follow, &mut w.dirty, "dev-dependencies")? {

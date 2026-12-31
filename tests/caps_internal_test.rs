@@ -11,6 +11,8 @@
 mod plain_paths;
 #[path = "common/scratch.rs"]
 mod scratch;
+#[path = "common/toml_path.rs"]
+mod toml_path;
 use scratch::Scratch;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -68,8 +70,8 @@ fn project(s: &Scratch, case: &str, uses: &str, call: &str, dep: bool, secret: &
         write(
             &app.join("wj.toml"),
             &format!(
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nleaky = {{ path = \"{}\" }}\n\n[capabilities]\nfs.read = [\"./data/**\"]\n\n[capabilities.dependencies.leaky]\nfs.read = [\"./data/**\"]\n",
-                plain_paths::path_to_toml_string(&lib)
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nleaky = {{ path = {} }}\n\n[capabilities]\nfs.read = [\"./data/**\"]\n\n[capabilities.dependencies.leaky]\nfs.read = [\"./data/**\"]\n",
+                toml_path::toml_path(&lib)
             ),
         );
         write(&app.join("src/main.wj"), &format!("use leaky::grab\n\n{main}"));
@@ -229,8 +231,8 @@ fn every_kind_of_windjammer_dependency_is_read() {
     );
     write(&hybrid.join("src/util.wj"), &lib_src);
     deps.push(format!(
-        "leaky = {{ path = \"{}\" }}",
-        plain_paths::path_to_toml_string(&hybrid)
+        "leaky = {{ path = {} }}",
+        toml_path::toml_path(&hybrid)
     ));
     // git (a local repository; skipped where git is missing)
     let repo = s.path().join("gitlib");
@@ -276,6 +278,22 @@ fn every_kind_of_windjammer_dependency_is_read() {
                 "{dep}, `wj {}`:\n{t}",
                 args.join(" ")
             );
+        }
+    }
+}
+
+/// The runtime's shared bodies are internal like `std::caps`, and the help names the public module that uses them.
+#[test]
+fn a_shared_body_module_is_refused_and_the_help_names_its_public_module() {
+    let s = Scratch::new("caps-internal-core");
+    let dir = s.path();
+    for (core, public) in [("strings_core", "std::strings"), ("csv_core", "std::csv")] {
+        let file = format!("{core}.wj");
+        write(&dir.join(&file), &format!("use std::{core}\n\nfn main() {{\n    println(\"ran\")\n}}\n"));
+        for args in [&["check", file.as_str()][..], &["run", "--interpret", "--no-lint", file.as_str()]] {
+            let t = text(&wj(args, dir));
+            assert!(t.contains("WJ0006") && t.contains("internal to the runtime") && !t.contains("ran\n"), "`wj {}`:\n{t}", args.join(" "));
+            assert!(t.contains(&format!("runtime's own code behind `{public}`")), "`wj {}`: help names `{public}`:\n{t}", args.join(" "));
         }
     }
 }
