@@ -10,7 +10,7 @@ was faster than the language in that column.
 | Commit | `28d91b8d6acb5b7339e238def2cd2bfaa67030bd` (`next/v0.50.0`) |
 | Compiler | `wj 0.50.0+196de96e03` (release) |
 | Command | `scripts/interp_compare.sh "$(command -v wj)" --runs 5` |
-| Rust twins | `rustc -O --edition 2021 bench/economics/twins/<kernel>.rs`, same CPU protocol, median of 5 |
+| Rust twins | `rustc -O --edition 2021` on `bench/economics/twins/<kernel>.rs`, and on `bench/interp_vs_rust/twins/matmul.rs`, same CPU protocol, median of 5 |
 | Python | 3.13.5 |
 | Node | v24.17.0 |
 | rustc | 1.100.1 |
@@ -23,6 +23,8 @@ and `rustc -O` (or `cargo build --release` when the program needs the runtime
 crate). **Rust** is the hand-written twin in `bench/economics/twins/`, not the
 compiled Windjammer output. `scripts/interp_compare.sh` prints that compiled
 column under the heading `rust`; this page keeps the two apart.
+`matmul` is the exception in location: its twin sits next to the kernel at
+`bench/interp_vs_rust/twins/matmul.rs`.
 
 Every timed program had to print the same stdout as the tree walker. A missing
 twin, or a compile that produced no binary, is `n/a`.
@@ -36,7 +38,7 @@ twin, or a compile that produced no binary, is `n/a`.
 | `fib30` | 0.0119 | 0.0052 | 0.0050 | 0.1315 | 0.0405 |
 | `hashmap` | 0.0104 | 0.0065 | 0.0045 | 0.0517 | 0.0387 |
 | `loop5m` | 0.0150 | 0.0044 | 0.0061 | 0.9094 | 0.0427 |
-| `matmul` | 0.0370 | 0.0054 | n/a | 0.3054 | 0.0422 |
+| `matmul` | 0.0370 | 0.0054 | 0.0034 | 0.3054 | 0.0422 |
 | `nbody` | 0.0217 | 0.0056 | 0.0030 | 0.1162 | 0.0433 |
 | `sieve` | 0.0144 | 0.0052 | 0.0044 | 0.3419 | 0.0444 |
 | `startup` | 0.0067 | n/a | n/a | 0.0222 | 0.0332 |
@@ -57,7 +59,7 @@ twin, or a compile that produced no binary, is `n/a`.
 | `fib30` | 2.38x | 0.09x | 0.29x |
 | `hashmap` | 2.31x | 0.20x | 0.27x |
 | `loop5m` | 2.46x | 0.02x | 0.35x |
-| `matmul` | n/a | 0.12x | 0.88x |
+| `matmul` | 10.88x | 0.12x | 0.88x |
 | `nbody` | 7.23x | 0.19x | 0.50x |
 | `sieve` | 3.27x | 0.04x | 0.32x |
 | `startup` | n/a | 0.30x | 0.20x |
@@ -77,7 +79,7 @@ that twin. Against the hand-written Rust twins it was 2.31x to 12.54x slower.
 | `fib30` | 1.04x | 0.04x | 0.13x |
 | `hashmap` | 1.44x | 0.13x | 0.17x |
 | `loop5m` | 0.72x | <0.01x | 0.10x |
-| `matmul` | n/a | 0.02x | 0.13x |
+| `matmul` | 1.59x | 0.02x | 0.13x |
 | `nbody` | 1.87x | 0.05x | 0.13x |
 | `sieve` | 1.18x | 0.02x | 0.12x |
 | `startup` | n/a | n/a | n/a |
@@ -87,16 +89,15 @@ that twin. Against the hand-written Rust twins it was 2.31x to 12.54x slower.
 
 Compiled Windjammer beat Python and Node on every kernel that produced a
 binary. Against the hand-written Rust twins it was faster on `loop5m` (0.72x)
-and slower on the other eight twins, from 1.04x on `fib30` to 2.73x on
+and slower on the other nine twins, from 1.04x on `fib30` to 2.73x on
 `strings`. `startup` did not compile (`wj build: no output`).
 
 ## What is missing
 
 | Kernel | Gap |
 |---|---|
-| `agent_loop` | No economics Rust twin. |
-| `matmul` | No economics Rust twin. |
-| `startup` | `wj build` wrote no output, so there is no compiled time. No economics Rust twin. |
+| `agent_loop` | No hand-written Rust twin. |
+| `startup` | `wj build` wrote no output, so there is no compiled time. No hand-written Rust twin. |
 
 ## Reproduce
 
@@ -107,6 +108,6 @@ scripts/interp_compare.sh "$(command -v wj)" --runs 5
 ```
 
 That command prints walker, resolved, compiled, Python, and Node. The Rust
-column on this page is a separate pass over `bench/economics/twins/*.rs` with
+column on this page is a separate pass over the hand-written twins with
 `rustc -O`. The readiness scorecard still reads `bench/interp/compare.json`
 from a `--json` run of the same script; this page does not replace that file.
