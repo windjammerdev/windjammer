@@ -14,8 +14,8 @@ was faster than the language in that column.
 | Python | 3.13.5 |
 | Node | v24.17.0 |
 | rustc | 1.100.1 |
-| Load at start | 13.7 (1-minute) |
-| Quiet-machine note | The harness marked the run noisy: peak pageouts 647/s. Treat the seconds as approximate. |
+| Load at start | 4.9 (1-minute) |
+| Quiet-machine note | The harness did not mark the run noisy. |
 
 **Interpreted** is `wj run --interpret --engine resolved`, the default engine of
 `wj run`. **Compiled** is the same `.wj` file built with `wj build --no-cargo`
@@ -31,18 +31,18 @@ twin, or a compile that produced no binary, is `n/a`.
 
 | Kernel | Interpreted | Compiled | Rust | Python | Node |
 |---|---:|---:|---:|---:|---:|
-| `agent_loop` | 0.0113 | 0.0026 | n/a | n/a | 0.0330 |
-| `closures` | 0.0095 | 0.0027 | 0.0032 | 0.0429 | 0.0433 |
-| `fib30` | 0.0132 | 0.0056 | 0.0058 | 0.1368 | 0.0416 |
-| `hashmap` | 0.0124 | 0.0064 | 0.0055 | 0.0526 | 0.0414 |
-| `loop5m` | 0.0169 | 0.0050 | 0.0077 | 0.9006 | 0.0448 |
-| `matmul` | 0.0385 | 0.0037 | n/a | n/a | 0.0443 |
-| `nbody` | 0.0226 | 0.0037 | 0.0044 | 0.1168 | 0.0430 |
-| `sieve` | 0.0147 | 0.0053 | 0.0058 | 0.3569 | 0.0450 |
-| `startup` | 0.0067 | n/a | n/a | 0.0219 | 0.0324 |
-| `strings` | 0.0149 | 0.0116 | 0.0059 | 0.0647 | 0.0382 |
-| `structs` | 0.0330 | 0.0034 | 0.0039 | 0.1624 | 0.0392 |
-| `vecpass` | 0.0077 | 0.0028 | n/a | 0.0263 | 0.0352 |
+| `agent_loop` | 0.0107 | 0.0027 | n/a | 0.0223 | 0.0312 |
+| `closures` | 0.0087 | 0.0028 | 0.0024 | 0.0409 | 0.0445 |
+| `fib30` | 0.0119 | 0.0052 | 0.0050 | 0.1315 | 0.0405 |
+| `hashmap` | 0.0104 | 0.0065 | 0.0045 | 0.0517 | 0.0387 |
+| `loop5m` | 0.0150 | 0.0044 | 0.0061 | 0.9094 | 0.0427 |
+| `matmul` | 0.0370 | 0.0054 | n/a | 0.3054 | 0.0422 |
+| `nbody` | 0.0217 | 0.0056 | 0.0030 | 0.1162 | 0.0433 |
+| `sieve` | 0.0144 | 0.0052 | 0.0044 | 0.3419 | 0.0444 |
+| `startup` | 0.0067 | n/a | n/a | 0.0222 | 0.0332 |
+| `strings` | 0.0146 | 0.0123 | 0.0045 | 0.0670 | 0.0375 |
+| `structs` | 0.0326 | 0.0045 | 0.0026 | 0.1617 | 0.0387 |
+| `vecpass` | 0.0074 | 0.0040 | 0.0023 | 0.0257 | 0.0352 |
 
 `startup` is `bench/interp/startup/hello.wj`. `agent_loop` is
 `bench/interp/startup/agent_loop.wj`. `matmul` is
@@ -52,52 +52,51 @@ twin, or a compile that produced no binary, is `n/a`.
 
 | Kernel | vs Rust | vs Python | vs Node |
 |---|---:|---:|---:|
-| `agent_loop` | n/a | n/a | 0.34x |
-| `closures` | 2.97x | 0.22x | 0.22x |
-| `fib30` | 2.28x | 0.10x | 0.32x |
-| `hashmap` | 2.25x | 0.24x | 0.30x |
-| `loop5m` | 2.19x | 0.02x | 0.38x |
-| `matmul` | n/a | n/a | 0.87x |
-| `nbody` | 5.14x | 0.19x | 0.53x |
-| `sieve` | 2.53x | 0.04x | 0.33x |
-| `startup` | n/a | 0.31x | 0.21x |
-| `strings` | 2.53x | 0.23x | 0.39x |
-| `structs` | 8.46x | 0.20x | 0.84x |
-| `vecpass` | n/a | 0.29x | 0.22x |
+| `agent_loop` | n/a | 0.48x | 0.34x |
+| `closures` | 3.62x | 0.21x | 0.20x |
+| `fib30` | 2.38x | 0.09x | 0.29x |
+| `hashmap` | 2.31x | 0.20x | 0.27x |
+| `loop5m` | 2.46x | 0.02x | 0.35x |
+| `matmul` | n/a | 0.12x | 0.88x |
+| `nbody` | 7.23x | 0.19x | 0.50x |
+| `sieve` | 3.27x | 0.04x | 0.32x |
+| `startup` | n/a | 0.30x | 0.20x |
+| `strings` | 3.24x | 0.22x | 0.39x |
+| `structs` | 12.54x | 0.20x | 0.84x |
+| `vecpass` | 3.22x | 0.29x | 0.21x |
 
 On every kernel that has a Python or Node twin, the interpreter was faster than
-that twin. Against the hand-written Rust twins it was 2.19x to 8.46x slower.
+that twin. Against the hand-written Rust twins it was 2.31x to 12.54x slower.
 
 ## Compiled Windjammer against each language
 
 | Kernel | vs Rust | vs Python | vs Node |
 |---|---:|---:|---:|
-| `agent_loop` | n/a | n/a | 0.08x |
-| `closures` | 0.84x | 0.06x | 0.06x |
-| `fib30` | 0.97x | 0.04x | 0.13x |
-| `hashmap` | 1.16x | 0.12x | 0.15x |
-| `loop5m` | 0.65x | 0.01x | 0.11x |
-| `matmul` | n/a | n/a | 0.08x |
-| `nbody` | 0.84x | 0.03x | 0.09x |
-| `sieve` | 0.91x | 0.01x | 0.12x |
+| `agent_loop` | n/a | 0.12x | 0.09x |
+| `closures` | 1.17x | 0.07x | 0.06x |
+| `fib30` | 1.04x | 0.04x | 0.13x |
+| `hashmap` | 1.44x | 0.13x | 0.17x |
+| `loop5m` | 0.72x | <0.01x | 0.10x |
+| `matmul` | n/a | 0.02x | 0.13x |
+| `nbody` | 1.87x | 0.05x | 0.13x |
+| `sieve` | 1.18x | 0.02x | 0.12x |
 | `startup` | n/a | n/a | n/a |
-| `strings` | 1.97x | 0.18x | 0.30x |
-| `structs` | 0.87x | 0.02x | 0.09x |
-| `vecpass` | n/a | 0.11x | 0.08x |
+| `strings` | 2.73x | 0.18x | 0.33x |
+| `structs` | 1.73x | 0.03x | 0.12x |
+| `vecpass` | 1.74x | 0.16x | 0.11x |
 
 Compiled Windjammer beat Python and Node on every kernel that produced a
-binary. Against the hand-written Rust twins it was faster on `closures`,
-`fib30`, `loop5m`, `nbody`, `sieve`, and `structs`, and slower on `hashmap`
-(1.16x) and `strings` (1.97x). `startup` did not compile (`wj build: no output`).
+binary. Against the hand-written Rust twins it was faster on `loop5m` (0.72x)
+and slower on the other eight twins, from 1.04x on `fib30` to 2.73x on
+`strings`. `startup` did not compile (`wj build: no output`).
 
 ## What is missing
 
 | Kernel | Gap |
 |---|---|
-| `agent_loop` | No Python twin (`bench/interp/startup/agent_loop.py` is absent). No economics Rust twin. |
-| `matmul` | No Python twin next to `bench/interp_vs_rust/matmul.wj`. No economics Rust twin. |
+| `agent_loop` | No economics Rust twin. |
+| `matmul` | No economics Rust twin. |
 | `startup` | `wj build` wrote no output, so there is no compiled time. No economics Rust twin. |
-| `vecpass` | No economics Rust twin. |
 
 ## Reproduce
 

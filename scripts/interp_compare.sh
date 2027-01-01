@@ -41,7 +41,7 @@ bench = "bench/interp"
 # their time is almost all process start-up (the STARTUP column of the node matrix); the other kernels are bench/interp/<k>.wj.
 progs = {f[:-3]: (f"{bench}/{f}", f"{bench}/twins/{f[:-3]}.py", f"{bench}/twins/{f[:-3]}.mjs")
          for f in os.listdir(bench) if f.endswith(".wj")}
-# matrix multiplication lives with the kernels compared with compiled Rust (scripts/wj/interp_vs_rust.wj); it has no python3 twin
+# matrix multiplication lives with the kernels compared with compiled Rust (scripts/wj/interp_vs_rust.wj)
 progs["matmul"] = ("bench/interp_vs_rust/matmul.wj", "bench/interp_vs_rust/twins/matmul.py", "bench/interp_vs_rust/twins/matmul.mjs")
 progs["startup"] = (f"{bench}/startup/hello.wj", f"{bench}/startup/hello.py", f"{bench}/startup/hello.mjs")
 progs["agent_loop"] = (f"{bench}/startup/agent_loop.wj", f"{bench}/startup/agent_loop.py", f"{bench}/startup/agent_loop.mjs")
