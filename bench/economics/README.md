@@ -9,9 +9,11 @@ Windjammer program and an idiomatic Rust twin that prints the same output:
 | `parity` | 10 | `benchmarks/rust_parity/wj/<k>.wj` | `benchmarks/rust_parity/rust/<k>.rs` |
 | `interp` | 8 | `bench/interp/<k>.wj` | `twins/<k>.rs` (this directory) |
 
-`twins/` holds only the twins that did not exist elsewhere. Each is the program a competent Rust programmer writes
+`twins/` holds the twins that did not exist elsewhere for those 8 pairs, plus
+`vecpass.rs` for the interpreter comparison page. Each is the program a competent Rust programmer writes
 first: std only, iterators where they are natural, `entry()`, `write!`, slices for read-only parameters, no unsafe,
 same algorithm and constants as the Windjammer kernel. Each prints exactly `bench/interp/expected/<k>.out`.
+`scripts/wj/economics.wj` still times the 8 listed kernels.
 
 ## Run
 

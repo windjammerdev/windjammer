@@ -303,6 +303,8 @@ Findings from running the same programs through the compiled path (compiler bugs
   finish it, so results, panics and backtraces are the walker's. `loop5m` and `fib30` run faster than Node, `sieve` and
   `nbody` within about 2-3x of it (`wj run --no-jit` or `WJ_JIT=0` turns machine code off). `scripts/wj/interp_bench.wj`
   is the ratchet (walker/resolved per kernel) and `scripts/interp_compare.sh` the table against Rust, Python and Node.
+  The last recorded comparison, with interpreted and compiled ratios against each language, is
+  [`bench/interp/README.md`](../bench/interp/README.md).
   `wj test --interpret` uses the same engine.
 
 Measured (release `wj`, Oct 2026): repository `.wj` files with `fn main` under `tests/` and `examples/`: 585 of 723 exit 0

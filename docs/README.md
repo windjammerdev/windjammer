@@ -45,6 +45,7 @@ Until then: [windjammer.ebnf](windjammer.ebnf) (grammar, reconciled with the par
 |----------|--------------|
 | [backends/ASSESSMENT.md](backends/ASSESSMENT.md), [backends/CONFORMANCE.md](backends/CONFORMANCE.md) | Measured on the conformance corpus; Go/JS/WASM maturity |
 | [INTERPRETER.md](INTERPRETER.md) | Verified: status, design, measurements of `wj run --interpret` / `wj repl` (experimental subset) |
+| [../bench/interp/README.md](../bench/interp/README.md) | Recorded `scripts/interp_compare.sh` run: interpreted and compiled Windjammer against Rust, Python, and Node |
 
 ## Known issues
 [known-issues/](known-issues/) holds one file per open compiler limitation (root cause, repro, what was tried); each is Verified when written.
