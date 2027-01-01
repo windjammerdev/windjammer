@@ -171,7 +171,7 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
         if crate::toolchain::env::get("WJ_MUTANT").is_some_and(|m| m.split('+').any(|p| p == "extern-libc-filter")) {
             return true;
         }
-        let libc_only = crate::interpreter::c_library::callable(s)
+        let libc_only = s.in_c_library()
             && exported.as_ref().is_some_and(|e| !e.contains(&s.name));
         !libc_only
     };
